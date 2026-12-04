@@ -40,7 +40,15 @@ import {
   weatherLabel,
 } from '../utils/format';
 import { notify } from '../services/feedback';
-import { roleLabel, sessionCaffeineText, slotLabel, targetText, usagePlanLines } from '../utils/recommendationSlots';
+import {
+  applicabilityText,
+  coverageLossText,
+  roleLabel,
+  sessionCaffeineText,
+  slotLabel,
+  targetText,
+  usagePlanLines,
+} from '../utils/recommendationSlots';
 import { RecommendationEvidence, SavedRecommendation, TrainingSession } from '../types/UserTypes';
 import {
   parseIntervalMinutesFromInstructions,
@@ -73,6 +81,7 @@ const SOURCE_TYPE_LABELS: Record<string, string> = {
 
 const EVIDENCE_ROLE_LABELS: Record<RecommendationEvidence['role'], string> = {
   supports: 'Respalda',
+  context: 'Contexto (no cambia la recomendación)',
   caveat: 'Matiza',
   usage_constraint: 'Instrucción del fabricante (no es evidencia de eficacia)',
 };
@@ -484,6 +493,11 @@ const TrainingDetailModal: React.FC<TrainingDetailModalProps> = ({
                       {'También cubre: ' + (rec.also_covers || []).map((r) => roleLabel(r, rec.consumption_timing)).join(', ')}
                     </Text>
                   ) : null}
+                  {rec.usage_plan?.optional ? (
+                    <Text style={styles.slotOptional} testID="recommendation-optional">
+                      Apoyo opcional
+                    </Text>
+                  ) : null}
                 </View>
               ) : null}
               <Text style={styles.productName}>{rec.product_name}</Text>
@@ -584,6 +598,16 @@ const TrainingDetailModal: React.FC<TrainingDetailModalProps> = ({
                     </View>
                   ) : null}
 
+                  {applicabilityText(rec.usage_plan) ? (
+                    <View style={styles.consumptionItem} testID="recommendation-applicability">
+                      <Ionicons name='git-compare-outline' size={18} color={colors.warning} />
+                      <View style={styles.consumptionTextContainer}>
+                        <Text style={styles.consumptionLabel}>Aplicabilidad</Text>
+                        <Text style={styles.consumptionValue}>{applicabilityText(rec.usage_plan)}</Text>
+                      </View>
+                    </View>
+                  ) : null}
+
                   {/* Instrucciones */}
                   {!!rec.consumption_instructions && (
                     <View style={styles.consumptionItem}>
@@ -598,6 +622,24 @@ const TrainingDetailModal: React.FC<TrainingDetailModalProps> = ({
                   )}
                 </View>
               )}
+
+              {/* Políticas operativas del recomendador: se muestran aparte de la evidencia (no son conclusiones científicas) */}
+              {rec.usage_plan?.policy_notes && rec.usage_plan.policy_notes.length > 0 ? (
+                <View style={styles.policySection} testID="recommendation-policy">
+                  <View style={styles.consumptionHeader}>
+                    <Ionicons name='shield-checkmark-outline' size={20} color={colors.primary} />
+                    <Text style={styles.consumptionTitle}>Criterios del sistema</Text>
+                  </View>
+                  <Text style={styles.policyIntro}>
+                    Reglas prudentes de la app, no conclusiones de los estudios.
+                  </Text>
+                  {rec.usage_plan.policy_notes.map((note, i) => (
+                    <Text key={i} style={styles.policyNote}>
+                      {'• ' + note}
+                    </Text>
+                  ))}
+                </View>
+              ) : null}
 
               {/* Evidencia (Evidence RAG): fuentes revisadas que respaldan o matizan la recomendación */}
               {rec.evidence && rec.evidence.length > 0 ? (
@@ -663,6 +705,9 @@ const TrainingDetailModal: React.FC<TrainingDetailModalProps> = ({
                           <Text style={styles.alternativeName}>{alt.product_name}</Text>
                           {alt.usage_plan?.text ? <Text style={styles.alternativeText}>{alt.usage_plan.text}</Text> : null}
                           <Text style={styles.alternativeReason}>{'No es la principal: ' + alt.reason}</Text>
+                          {coverageLossText(alt.coverage_loss, rec.consumption_timing) ? (
+                            <Text style={styles.alternativeReason}>{coverageLossText(alt.coverage_loss, rec.consumption_timing)}</Text>
+                          ) : null}
                         </View>
                       ))
                     : null}
@@ -1220,6 +1265,32 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.regular,
     color: colors.textMuted,
     marginTop: 2,
+  },
+  slotOptional: {
+    fontSize: 12,
+    fontFamily: fontFamily.medium,
+    color: colors.textMuted,
+    marginTop: 2,
+  },
+  policySection: {
+    marginTop: spacing.lg,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.md,
+  },
+  policyIntro: {
+    fontSize: 12,
+    fontFamily: fontFamily.regular,
+    color: colors.textMuted,
+    marginBottom: spacing.sm,
+  },
+  policyNote: {
+    fontSize: 13,
+    fontFamily: fontFamily.regular,
+    color: colors.textSecondary,
+    marginTop: 2,
+    lineHeight: 18,
   },
   alternativesSection: {
     marginTop: spacing.lg,

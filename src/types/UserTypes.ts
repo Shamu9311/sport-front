@@ -140,7 +140,7 @@ export interface RecommendationEvidence {
   summary?: string | null;
   doi?: string | null;
   url?: string | null;
-  role: 'supports' | 'caveat' | 'usage_constraint';
+  role: 'supports' | 'caveat' | 'context' | 'usage_constraint';
 }
 
 /** Estado de generación de recomendaciones de una sesión (solo Evidence RAG). */
@@ -156,15 +156,32 @@ export interface RecommendationTarget {
   max: number | null;
   unit: string | null;
   tier?: 'principal' | 'contextual';
+  /** range: rango explícito; up_to: máximo orientativo; at_least: solo mínimo; derived: tomado de otro claim aplicable */
+  type?: 'range' | 'up_to' | 'at_least' | 'derived';
+  /** Máximo orientativo de la evidencia por encima del rango (no es un objetivo obligatorio) */
+  upper_orientative?: number | null;
+}
+
+/** Porciones ENTERAS en la sesión, descontando el carbohidrato de los productos complementarios. */
+export interface RecommendationDiscretePlan {
+  target_type?: 'range' | 'up_to';
+  /** null cuando la evidencia solo fija un máximo orientativo (no hay mínimo respaldado) */
+  servings_min: number | null;
+  servings_max: number;
+  total_g_min: number | null;
+  total_g_max: number;
+  avg_g_per_hour_min: number | null;
+  avg_g_per_hour_max: number;
+  complements?: { product_id: number; product_name: string; carbohydrate_g: number; optional?: boolean }[];
 }
 
 /** Plan de uso calculado por el servidor. */
 export interface RecommendationUsagePlan {
   type: 'rate' | 'servings';
-  servings_per_hour_min?: number;
+  servings_per_hour_min?: number | null;
   servings_per_hour_max?: number;
-  interval_minutes_min?: number;
-  interval_minutes_max?: number;
+  interval_minutes_min?: number | null;
+  interval_minutes_max?: number | null;
   servings_total_min?: number | null;
   servings_total_max?: number | null;
   repeat_same_product?: boolean;
@@ -175,6 +192,18 @@ export interface RecommendationUsagePlan {
   caffeine?: { mg_min: number; mg_max: number; mg_per_kg_min: number | null; mg_per_kg_max: number | null } | null;
   includes?: { product_id: number; product_name: string; carbohydrate_g: number; replaces_servings: number }[];
   replaces?: { product_id: number; product_name: string; servings: number; carbohydrate_g: number };
+  discrete?: RecommendationDiscretePlan | null;
+  /** Plan equivalente si el usuario no toma el producto opcional (no se suma al anterior) */
+  discrete_without_optional?: (RecommendationDiscretePlan & { without: string[] }) | null;
+  /** Ventana orientativa al final de la sesión declarada por la ficha oficial */
+  window?: { from_minute: number; to_minute: number; minutes: number; basis?: string } | null;
+  orientative?: { max_g_per_hour: number; servings_per_hour_max: number; note: string } | null;
+  /** Objetivo contextual (p. ej. de competición) mostrado aparte del rango principal; no obligatorio */
+  contextual_target?: { min: number; max: number; unit: string; note: string } | null;
+  /** Políticas operativas del recomendador (no son conclusiones de la evidencia) */
+  policy_notes?: string[];
+  optional?: boolean;
+  applicability?: { level: 'direct' | 'partial' | 'extrapolated'; notes: string[] } | null;
   text?: string;
 }
 
@@ -186,6 +215,8 @@ export interface RecommendationAlternative {
   cadence_status?: 'cadence_verified' | 'cadence_unverified' | null;
   usage_plan?: RecommendationUsagePlan | null;
   reason: string;
+  /** Funciones que cubre el principal y esta alternativa no */
+  coverage_loss?: FunctionalRole[];
 }
 
 export interface SavedRecommendation {
