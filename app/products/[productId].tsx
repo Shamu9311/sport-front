@@ -23,6 +23,7 @@ import SkeletonLoader from '../../src/components/SkeletonLoader';
 import { fontFamily } from '../../src/theme';
 import { displayLabel, formatNumber } from '../../src/utils/format';
 import { colors, spacing } from '../../src/theme';
+import { withAuthGuard } from '../../src/components/RequireAuth';
 
 const { width } = Dimensions.get('window');
 
@@ -161,6 +162,8 @@ const ProductDetailScreen = () => {
               setRetryToken((t) => t + 1);
             }}
             activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel="Reintentar"
           >
             <Ionicons name='refresh' size={20} color={colors.textOnPrimary} />
             <Text style={styles.retryButtonText}>Reintentar</Text>
@@ -522,4 +525,4 @@ const styles = StyleSheet.create({
   },
 });
 
-export default ProductDetailScreen;
+export default withAuthGuard(ProductDetailScreen);

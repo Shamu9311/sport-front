@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import FontAwesome from '@expo/vector-icons/FontAwesome';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { colors, fontFamily } from '../../src/theme';
+import { withAuthGuard } from '../../src/components/RequireAuth';
 
 function TabBarIconFA(props: {
   name: React.ComponentProps<typeof FontAwesome>['name'];
@@ -35,7 +36,7 @@ function TabBarIconMCI(props: {
   );
 }
 
-export default function TabLayout() {
+function TabLayout() {
   const insets = useSafeAreaInsets();
 
   return (
@@ -144,3 +145,5 @@ const styles = StyleSheet.create({
     display: 'none',
   },
 });
+
+export default withAuthGuard(TabLayout);

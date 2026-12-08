@@ -1,13 +1,12 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
-  View,
   Text,
   StyleSheet,
   Image,
   KeyboardAvoidingView,
-  TouchableWithoutFeedback,
-  Keyboard,
   Platform,
+  ScrollView,
+  TextInput,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import TextField from '../src/components/ui/TextField';
@@ -16,7 +15,7 @@ import { registerUser, loginUser } from '../src/services/api';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../src/context/AuthContext';
 import { colors, spacing } from '../src/theme';
-import { isValidEmail } from '../src/utils/validation';
+import { isValidEmail, passwordPolicyError, usernamePolicyError } from '../src/utils/validation';
 import { notify, messageFromError } from '../src/services/feedback';
 import { saveLastLoginEmail } from '../src/services/lastLoginEmail';
 
@@ -28,20 +27,24 @@ const RegisterScreen = () => {
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const emailRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const passwordRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   const handleRegister = async () => {
     const next: Record<string, string> = {};
-    if (!username.trim()) next.username = 'El nombre de usuario es obligatorio';
+    const usernameError = usernamePolicyError(username);
+    if (usernameError) next.username = usernameError;
     if (!email.trim()) next.email = 'El correo es obligatorio';
     else if (!isValidEmail(email)) next.email = 'Correo inválido';
-    if (!password) next.password = 'La contraseña es obligatoria';
-    else if (password.length < 6) next.password = 'Mínimo 6 caracteres';
+    const passwordError = password ? passwordPolicyError(password) : 'La contraseña es obligatoria';
+    if (passwordError) next.password = passwordError;
     setErrors(next);
     if (Object.keys(next).length) return;
+    if (isLoading) return;
 
     setIsLoading(true);
     try {
-      const response = await registerUser({ username, email, password });
+      const response = await registerUser({ username: username.trim(), email: email.trim(), password });
       if (!response.success) {
         notify.error('No se pudo registrar', { text2: response.message });
         return;
@@ -64,8 +67,8 @@ const RegisterScreen = () => {
         loginResponse.token
       );
       await saveLastLoginEmail(email);
-      // Sin toast: la pantalla siguiente ya da la bienvenida (el toast la duplicaba y tapaba el ícono)
-      router.replace('/create-profile');
+      // Sin toast ni navegación aquí: AuthContext verifica el perfil y lleva a "crear perfil"
+      // (antes se navegaba desde aquí y desde AuthContext a la vez).
     } catch (error: unknown) {
       notify.error('Error de registro', { text2: messageFromError(error) });
     } finally {
@@ -79,8 +82,11 @@ const RegisterScreen = () => {
         style={styles.keyboardView}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
-          <View style={styles.container}>
+        <ScrollView
+          contentContainerStyle={styles.container}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+        >
             <Image
               source={require('../assets/images/login.png')}
               style={styles.logo}
@@ -94,9 +100,17 @@ const RegisterScreen = () => {
                 setErrors((e) => ({ ...e, username: '' }));
               }}
               autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="username-new"
+              textContentType="username"
+              returnKeyType="next"
+              submitBehavior="submit"
+              onSubmitEditing={() => emailRef.current?.focus()}
+              helper="De 3 a 30 caracteres, sin espacios"
               error={errors.username}
             />
             <TextField
+              ref={emailRef}
               label="Correo electrónico"
               value={email}
               onChangeText={(t) => {
@@ -105,9 +119,16 @@ const RegisterScreen = () => {
               }}
               keyboardType="email-address"
               autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="email"
+              textContentType="emailAddress"
+              returnKeyType="next"
+              submitBehavior="submit"
+              onSubmitEditing={() => passwordRef.current?.focus()}
               error={errors.email}
             />
             <TextField
+              ref={passwordRef}
               label="Contraseña"
               value={password}
               onChangeText={(t) => {
@@ -116,7 +137,12 @@ const RegisterScreen = () => {
               }}
               secureToggle
               secureTextEntry
-              helper="Mínimo 6 caracteres"
+              autoCapitalize="none"
+              autoComplete="new-password"
+              textContentType="newPassword"
+              returnKeyType="go"
+              onSubmitEditing={handleRegister}
+              helper="Mínimo 8 caracteres, con letras y números"
               error={errors.password}
             />
             <CustomButton
@@ -141,8 +167,7 @@ const RegisterScreen = () => {
               onPress={() => router.push('/login')}
               style={styles.buttonSecondary}
             />
-          </View>
-        </TouchableWithoutFeedback>
+        </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -152,8 +177,9 @@ const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: colors.background },
   keyboardView: { flex: 1 },
   container: {
-    flex: 1,
+    flexGrow: 1,
     justifyContent: 'center',
+    paddingVertical: spacing.xl,
     paddingHorizontal: spacing.xl,
     maxWidth: 440,
     width: '100%',

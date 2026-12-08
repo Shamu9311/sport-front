@@ -3,8 +3,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { PersonalDataForm } from './(tabs)/profile';
 import { colors } from '../src/theme';
+import { withAuthGuard } from '../src/components/RequireAuth';
 
-export default function EditProfileScreen() {
+function EditProfileScreen() {
   const router = useRouter();
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
@@ -12,3 +13,5 @@ export default function EditProfileScreen() {
     </SafeAreaView>
   );
 }
+
+export default withAuthGuard(EditProfileScreen);

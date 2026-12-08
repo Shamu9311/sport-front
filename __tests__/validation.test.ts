@@ -3,6 +3,8 @@ import {
   isValidProfileAge,
   isValidPositiveNumber,
   isValidTrainingDuration,
+  passwordPolicyError,
+  usernamePolicyError,
 } from '../src/utils/validation';
 
 describe('validation utils', () => {
@@ -30,5 +32,19 @@ describe('validation utils', () => {
     expect(isValidTrainingDuration('60')).toBe(true);
     expect(isValidTrainingDuration('0')).toBe(false);
     expect(isValidTrainingDuration('abc')).toBe(false);
+  });
+
+  it('política de contraseña igual que el backend (8+, letra y número, ≤72 bytes)', () => {
+    expect(passwordPolicyError('abc1')).toMatch(/Mínimo 8/);
+    expect(passwordPolicyError('soloLetras')).toMatch(/letra y un número/);
+    expect(passwordPolicyError('a1'.repeat(40))).toMatch(/larga/);
+    expect(passwordPolicyError('Secreta123')).toBeNull();
+  });
+
+  it('política de nombre de usuario igual que el backend', () => {
+    expect(usernamePolicyError('')).toBeTruthy();
+    expect(usernamePolicyError('ab')).toBeTruthy();
+    expect(usernamePolicyError('con espacio')).toBeTruthy();
+    expect(usernamePolicyError('María_92')).toBeNull();
   });
 });

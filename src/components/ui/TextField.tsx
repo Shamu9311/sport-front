@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { forwardRef, useState } from 'react';
 import {
   View,
   Text,
@@ -17,15 +17,10 @@ type TextFieldProps = TextInputProps & {
   secureToggle?: boolean;
 };
 
-export default function TextField({
-  label,
-  error,
-  helper,
-  secureToggle,
-  secureTextEntry,
-  style,
-  ...rest
-}: TextFieldProps) {
+const TextField = forwardRef<React.ComponentRef<typeof TextInput>, TextFieldProps>(function TextField(
+  { label, error, helper, secureToggle, secureTextEntry, style, ...rest },
+  ref
+) {
   const [focused, setFocused] = useState(false);
   const [hidden, setHidden] = useState(!!secureTextEntry);
 
@@ -40,6 +35,9 @@ export default function TextField({
         ]}
       >
         <TextInput
+          ref={ref}
+          accessibilityLabel={rest.accessibilityLabel ?? label}
+          accessibilityHint={error || helper || rest.accessibilityHint}
           {...rest}
           style={[styles.input, style]}
           secureTextEntry={secureToggle ? hidden : secureTextEntry}
@@ -57,6 +55,7 @@ export default function TextField({
           <TouchableOpacity
             onPress={() => setHidden((v) => !v)}
             hitSlop={8}
+            accessibilityRole="button"
             accessibilityLabel={hidden ? 'Mostrar contraseña' : 'Ocultar contraseña'}
           >
             <Ionicons
@@ -67,11 +66,17 @@ export default function TextField({
           </TouchableOpacity>
         ) : null}
       </View>
-      {error ? <Text style={styles.error}>{error}</Text> : null}
+      {error ? (
+        <Text style={styles.error} accessibilityLiveRegion="polite">
+          {error}
+        </Text>
+      ) : null}
       {!error && helper ? <Text style={styles.helper}>{helper}</Text> : null}
     </View>
   );
-}
+});
+
+export default TextField;
 
 const styles = StyleSheet.create({
   wrap: {

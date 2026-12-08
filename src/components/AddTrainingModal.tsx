@@ -210,6 +210,9 @@ const AddTrainingModal: React.FC<AddTrainingModalProps> = ({
           style={[styles.optionButton, value === option && styles.selectedOption]}
           onPress={() => onSelect(option)}
           activeOpacity={0.7}
+          accessibilityRole="radio"
+          accessibilityState={{ selected: value === option }}
+          accessibilityLabel={displayLabel(option)}
         >
           {/* Etiqueta legible ("Natación", "Media maratón", "Mixto", "HIIT"); el valor enviado no cambia */}
           <Text style={[styles.optionText, value === option && styles.selectedOptionText]}>
@@ -223,7 +226,12 @@ const AddTrainingModal: React.FC<AddTrainingModalProps> = ({
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.overlay}>
-        <Pressable style={styles.backdrop} onPress={saving ? undefined : onClose} />
+        <Pressable
+          style={styles.backdrop}
+          onPress={saving ? undefined : onClose}
+          accessibilityRole="button"
+          accessibilityLabel="Cerrar formulario"
+        />
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={styles.sheetWrap}
@@ -234,7 +242,13 @@ const AddTrainingModal: React.FC<AddTrainingModalProps> = ({
               <Text style={styles.title}>
                 {isEdit ? 'Editar entrenamiento' : 'Nuevo entrenamiento'}
               </Text>
-              <TouchableOpacity onPress={onClose} disabled={saving} hitSlop={10}>
+              <TouchableOpacity
+                onPress={onClose}
+                disabled={saving}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel="Cerrar"
+              >
                 <MaterialCommunityIcons name="close" size={24} color={colors.textSecondary} />
               </TouchableOpacity>
             </View>
@@ -257,6 +271,9 @@ const AddTrainingModal: React.FC<AddTrainingModalProps> = ({
                 ].map((p) => (
                   <TouchableOpacity
                     key={p.id}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: datePreset === p.id }}
+                    accessibilityLabel={`Fecha: ${p.label}`}
                     style={[
                       styles.presetChip,
                       datePreset === p.id && styles.presetChipActive,
@@ -287,7 +304,12 @@ const AddTrainingModal: React.FC<AddTrainingModalProps> = ({
               </View>
 
               <Text style={styles.label}>Hora de inicio</Text>
-              <TouchableOpacity style={styles.pickerBtn} onPress={() => setShowTimePicker(true)}>
+              <TouchableOpacity
+                style={styles.pickerBtn}
+                onPress={() => setShowTimePicker(true)}
+                accessibilityRole="button"
+                accessibilityLabel={`Hora de inicio: ${formatTimeHHMM(startTime)}. Cambiar`}
+              >
                 <MaterialCommunityIcons name="clock-outline" size={20} color={colors.primary} />
                 <Text style={styles.pickerBtnText}>{formatTimeHHMM(startTime)}</Text>
               </TouchableOpacity>
@@ -297,6 +319,9 @@ const AddTrainingModal: React.FC<AddTrainingModalProps> = ({
                 {DURATION_PRESETS.map((p) => (
                   <TouchableOpacity
                     key={p.min}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: !customDuration && durationMin === p.min }}
+                    accessibilityLabel={`Duración: ${p.label}`}
                     style={[
                       styles.presetChip,
                       !customDuration && durationMin === p.min && styles.presetChipActive,
@@ -320,6 +345,9 @@ const AddTrainingModal: React.FC<AddTrainingModalProps> = ({
                 <TouchableOpacity
                   style={[styles.presetChip, customDuration && styles.presetChipActive]}
                   onPress={() => setCustomDuration(true)}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: customDuration }}
+                  accessibilityLabel="Duración: otra"
                 >
                   <Text
                     style={[
@@ -338,6 +366,8 @@ const AddTrainingModal: React.FC<AddTrainingModalProps> = ({
                     <View style={styles.stepperControls}>
                       <TouchableOpacity
                         onPress={() => setCustomHours((h) => Math.max(0, h - 1))}
+                        accessibilityRole="button"
+                        accessibilityLabel="Restar una hora"
                         style={styles.stepperBtn}
                       >
                         <Text style={styles.stepperBtnText}>−</Text>
@@ -345,6 +375,8 @@ const AddTrainingModal: React.FC<AddTrainingModalProps> = ({
                       <Text style={styles.stepperValue}>{customHours}</Text>
                       <TouchableOpacity
                         onPress={() => setCustomHours((h) => Math.min(12, h + 1))}
+                        accessibilityRole="button"
+                        accessibilityLabel="Sumar una hora"
                         style={styles.stepperBtn}
                       >
                         <Text style={styles.stepperBtnText}>+</Text>
@@ -358,6 +390,8 @@ const AddTrainingModal: React.FC<AddTrainingModalProps> = ({
                         onPress={() =>
                           setCustomMinutes((m) => (m <= 0 ? 55 : m - 5))
                         }
+                        accessibilityRole="button"
+                        accessibilityLabel="Restar 5 minutos"
                         style={styles.stepperBtn}
                       >
                         <Text style={styles.stepperBtnText}>−</Text>
@@ -367,6 +401,8 @@ const AddTrainingModal: React.FC<AddTrainingModalProps> = ({
                         onPress={() =>
                           setCustomMinutes((m) => (m >= 55 ? 0 : m + 5))
                         }
+                        accessibilityRole="button"
+                        accessibilityLabel="Sumar 5 minutos"
                         style={styles.stepperBtn}
                       >
                         <Text style={styles.stepperBtnText}>+</Text>
@@ -383,6 +419,8 @@ const AddTrainingModal: React.FC<AddTrainingModalProps> = ({
               <TouchableOpacity
                 style={styles.moreToggle}
                 onPress={() => setShowMore((v) => !v)}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: showMore }}
               >
                 <Text style={styles.moreToggleText}>
                   {showMore ? 'Ocultar detalles' : 'Más detalles (tipo, clima, notas)'}
@@ -406,6 +444,7 @@ const AddTrainingModal: React.FC<AddTrainingModalProps> = ({
                     value={notes}
                     onChangeText={setNotes}
                     placeholder="Notas opcionales"
+                    accessibilityLabel="Notas"
                     placeholderTextColor={colors.textMuted}
                     multiline
                   />
@@ -419,6 +458,9 @@ const AddTrainingModal: React.FC<AddTrainingModalProps> = ({
                 style={[styles.saveBtn, saving && styles.saveBtnDisabled]}
                 onPress={handleSave}
                 disabled={saving}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: saving, busy: saving }}
+                accessibilityLabel={isEdit ? 'Guardar cambios' : 'Guardar entrenamiento'}
               >
                 {saving ? (
                   <ActivityIndicator color={colors.textOnPrimary} />

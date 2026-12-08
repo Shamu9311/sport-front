@@ -25,7 +25,12 @@ const SAFE_AREA_METRICS = initialWindowMetrics ?? {
   frame: { x: 0, y: 0, width: 0, height: 0 },
   insets: { top: 0, left: 0, right: 0, bottom: 0 },
 };
-import api, { getUserFeedbackHistory, saveProductFeedback, unwrapApiPayload } from '../services/api';
+import {
+  getUserFeedbackHistory,
+  saveProductFeedback,
+  waitForTrainingRecommendations,
+  RecommendationWaitStatus,
+} from '../services/api';
 import Toast from 'react-native-toast-message';
 import { getProductImageSource } from '../utils/imageUtils';
 import { colors, fontFamily, radius, shadows, spacing } from '../theme';
@@ -123,8 +128,18 @@ interface TrainingDetailModalProps {
   usePrefetchedRecommendations?: boolean;
   prefetchedRecommendations?: SavedRecommendation[] | null;
   prefetchedRecommendationsLoading?: boolean;
+  /** Estado de la espera hecha por la pantalla (pending = siguen generándose; none/failed = terminó sin ellas). */
+  prefetchedRecommendationsStatus?: RecommendationWaitStatus | null;
+  prefetchedRecommendationsNote?: string | null;
+  /** "Actualizar" cuando las recomendaciones precargadas siguen pendientes. */
+  onRefreshRecommendations?: () => void;
   onEdit?: (session: TrainingSession) => void;
 }
+
+const STATUS_MESSAGES: Record<'none' | 'failed', string> = {
+  none: 'No hay evidencia suficiente para recomendar productos en esta sesión.',
+  failed: 'No se pudieron generar las recomendaciones. Inténtalo más tarde.',
+};
 
 const getIntensityColor = (intensity: string) => {
   switch (intensity?.toLowerCase()) {
@@ -182,12 +197,18 @@ const TrainingDetailModal: React.FC<TrainingDetailModalProps> = ({
   usePrefetchedRecommendations = false,
   prefetchedRecommendations = null,
   prefetchedRecommendationsLoading = false,
+  prefetchedRecommendationsStatus = null,
+  prefetchedRecommendationsNote = null,
+  onRefreshRecommendations,
   onEdit,
 }) => {
   const [loading, setLoading] = useState(false);
   const [recommendations, setRecommendations] = useState<SavedRecommendation[]>([]);
   // Evidence RAG: motivo por el que la sesión no tiene recomendaciones respaldadas
   const [statusNote, setStatusNote] = useState<string | null>(null);
+  // Estado de la generación: pending = siguen preparándose (se ofrece "Actualizar")
+  const [recStatus, setRecStatus] = useState<RecommendationWaitStatus | null>(null);
+  const waitSignalRef = useRef<{ cancelled: boolean } | null>(null);
   const [openAlternatives, setOpenAlternatives] = useState<Record<string, boolean>>({});
   const [feedbackStates, setFeedbackStates] = useState<{ [key: number]: string }>({});
   const sessionEnded = session ? hasSessionEnded(session) : false;
@@ -256,80 +277,42 @@ const TrainingDetailModal: React.FC<TrainingDetailModalProps> = ({
     }
   }, [visible]);
 
-  const fetchRecommendationsWithRetry = useCallback(
-    async (sessionId: number, retries = 5, delay = 2000) => {
-      if (!sessionId) {
-        console.warn('No hay session_id disponible para obtener recomendaciones');
-        return;
-      }
-      for (let i = 0; i < retries; i++) {
-        // Verificar si el modal sigue visible antes de continuar
-        if (!isVisibleRef.current || !isMountedRef.current) {
-          return;
-        }
-        
-        try {
-          setLoading(true);
-          const response = await api.get(`/training/${sessionId}/recommendations`, {
-            params: { userId },
-            headers: {
-              'Content-Type': 'application/json',
-            },
-          });
+  // Una sola espera guiada por el estado del backend (sustituye a los reintentos fijos de 5 × 2 s).
+  const loadRecommendations = useCallback(async (sessionId: number) => {
+    if (!sessionId) return;
+    waitSignalRef.current && (waitSignalRef.current.cancelled = true);
+    const signal = { cancelled: false };
+    waitSignalRef.current = signal;
+    setLoading(true);
+    setStatusNote(null);
+    setRecStatus(null);
+    try {
+      const result = await waitForTrainingRecommendations(sessionId, { signal });
+      if (signal.cancelled || !isMountedRef.current) return;
+      setRecommendations(result.recommendations as SavedRecommendation[]);
+      setRecStatus(result.status);
+      setStatusNote(
+        result.status === 'none' || result.status === 'failed'
+          ? result.note || STATUS_MESSAGES[result.status]
+          : null
+      );
+    } catch (error) {
+      if (signal.cancelled || !isMountedRef.current) return;
+      console.error('Error obteniendo recomendaciones:', error);
+      setRecommendations([]);
+      setRecStatus('pending');
+    } finally {
+      if (!signal.cancelled && isMountedRef.current) setLoading(false);
+    }
+  }, []);
 
-          // Verificar nuevamente antes de actualizar estado
-          if (!isVisibleRef.current || !isMountedRef.current) {
-            return;
-          }
-
-          const payload = unwrapApiPayload<unknown[]>(response.data);
-          const recommendationList = Array.isArray(payload) ? payload : [];
-          const meta = (response.data as { meta?: { recommendation_status?: string } })?.meta;
-
-          if (recommendationList.length > 0) {
-            setRecommendations(recommendationList as SavedRecommendation[]);
-            setStatusNote(null);
-            setLoading(false);
-            return;
-          }
-
-          // La generación terminó sin recomendaciones respaldadas por evidencia: no seguir reintentando
-          if (meta?.recommendation_status === 'none' || meta?.recommendation_status === 'failed') {
-            setRecommendations([]);
-            setStatusNote(
-              meta.recommendation_status === 'none'
-                ? 'No hay evidencia suficiente para recomendar productos en esta sesión.'
-                : 'No se pudieron generar las recomendaciones. Inténtalo más tarde.'
-            );
-            setLoading(false);
-            return;
-          }
-
-          // Si no hay recomendaciones y no es el último intento, esperar y reintentar
-          if (i < retries - 1) {
-            await new Promise((resolve) => setTimeout(resolve, delay));
-          } else {
-            console.warn('No se encontraron recomendaciones después de varios intentos');
-            if (isVisibleRef.current && isMountedRef.current) {
-              setRecommendations([]);
-              setLoading(false);
-            }
-          }
-        } catch (error: any) {
-          if (i < retries - 1) {
-            await new Promise((resolve) => setTimeout(resolve, delay));
-          } else {
-            console.error('Error fetching recommendations después de varios intentos:', error);
-            if (isVisibleRef.current && isMountedRef.current) {
-              setRecommendations([]);
-              setLoading(false);
-            }
-          }
-        }
-      }
-    },
-    [userId]
-  );
+  // Al cerrar el modal o cambiar de sesión se cancela la espera en curso
+  useEffect(() => {
+    if (!visible && waitSignalRef.current) waitSignalRef.current.cancelled = true;
+  }, [visible, session?.session_id]);
+  useEffect(() => () => {
+    if (waitSignalRef.current) waitSignalRef.current.cancelled = true;
+  }, []);
 
   useEffect(() => {
     if (visible && session && session.session_id) {
@@ -343,7 +326,7 @@ const TrainingDetailModal: React.FC<TrainingDetailModalProps> = ({
       setStatusNote(null);
       setLoading(true);
       const timer = setTimeout(() => {
-        fetchRecommendationsWithRetry(session.session_id);
+        void loadRecommendations(session.session_id);
       }, 100);
       return () => clearTimeout(timer);
     } else if (!visible) {
@@ -354,7 +337,7 @@ const TrainingDetailModal: React.FC<TrainingDetailModalProps> = ({
     visible,
     session?.session_id,
     userId,
-    fetchRecommendationsWithRetry,
+    loadRecommendations,
     usePrefetchedRecommendations,
     prefetchedRecommendations,
     prefetchedRecommendationsLoading,
@@ -364,12 +347,25 @@ const TrainingDetailModal: React.FC<TrainingDetailModalProps> = ({
     if (!usePrefetchedRecommendations || !visible) return;
     setRecommendations(prefetchedRecommendations || []);
     setLoading(prefetchedRecommendationsLoading);
+    setRecStatus(prefetchedRecommendationsStatus);
+    setStatusNote(
+      prefetchedRecommendationsStatus === 'none' || prefetchedRecommendationsStatus === 'failed'
+        ? prefetchedRecommendationsNote || STATUS_MESSAGES[prefetchedRecommendationsStatus]
+        : null
+    );
   }, [
     usePrefetchedRecommendations,
     prefetchedRecommendations,
     prefetchedRecommendationsLoading,
+    prefetchedRecommendationsStatus,
+    prefetchedRecommendationsNote,
     visible,
   ]);
+
+  const handleRefreshRecommendations = () => {
+    if (usePrefetchedRecommendations && onRefreshRecommendations) onRefreshRecommendations();
+    else if (session?.session_id) void loadRecommendations(session.session_id);
+  };
 
   // Manejar feedback del usuario con animación
   const handleFeedback = async (productId: number, feedback: 'positivo' | 'negativo') => {
@@ -412,6 +408,32 @@ const TrainingDetailModal: React.FC<TrainingDetailModalProps> = ({
               <View style={[styles.skeletonLine, { width: '45%' }]} />
             </View>
           ))}
+        </View>
+      );
+    }
+
+    if ((!recommendations || recommendations.length === 0) && recStatus === 'pending') {
+      return (
+        <View style={styles.noRecommendations} testID="recommendations-pending" accessibilityLiveRegion="polite">
+          <Ionicons
+            name='hourglass-outline'
+            size={44}
+            color={colors.primary}
+            style={{ marginBottom: 12 }}
+          />
+          <Text style={styles.noRecommendationsText}>Seguimos preparando tus recomendaciones…</Text>
+          <Text style={styles.noRecommendationsSubtext}>
+            Está tardando más de lo habitual. Tu entrenamiento ya está guardado; puedes actualizar en un momento.
+          </Text>
+          <TouchableOpacity
+            style={styles.refreshRecsBtn}
+            onPress={handleRefreshRecommendations}
+            accessibilityRole="button"
+            accessibilityLabel="Actualizar recomendaciones"
+          >
+            <Ionicons name="refresh" size={18} color={colors.textOnPrimary} />
+            <Text style={styles.refreshRecsText}>Actualizar</Text>
+          </TouchableOpacity>
         </View>
       );
     }
@@ -1220,6 +1242,21 @@ const styles = StyleSheet.create({
   loadingText: {
     marginTop: 15,
     color: colors.textSecondary,
+    fontSize: 15,
+  },
+  refreshRecsBtn: {
+    marginTop: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: colors.primary,
+    paddingVertical: 10,
+    paddingHorizontal: 20,
+    borderRadius: 999,
+  },
+  refreshRecsText: {
+    color: colors.textOnPrimary,
+    fontFamily: fontFamily.bold,
     fontSize: 15,
   },
   noRecommendations: {

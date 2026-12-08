@@ -7,9 +7,29 @@ import { setNetworkError, clearNetworkError } from './errorService';
 import { notifySessionInvalidated, isSessionInvalidationInProgress } from './sessionInvalidation';
 import { setSessionExpiredNoticePending } from './lastLoginEmail';
 
-const configuredUrl = Constants.expoConfig?.extra?.apiUrl as string | undefined;
-export const API_URL =
-  configuredUrl || (__DEV__ ? 'http://192.168.0.6:5000' : '');
+const API_PORT = 5000;
+
+/**
+ * URL del backend: EXPO_PUBLIC_API_URL (app.config.js → extra.apiUrl) o, en desarrollo, el mismo host que sirve
+ * el bundle de Metro (hostUri) / la página web. Sin IP fija en el código.
+ */
+function resolveApiUrl(): string {
+  const configured = (Constants.expoConfig?.extra?.apiUrl as string | undefined)?.trim();
+  if (configured) return configured.replace(/\/+$/, '');
+  if (__DEV__) {
+    const hostUri = Constants.expoConfig?.hostUri; // p. ej. "192.168.0.50:8081"
+    const host = hostUri?.split(':')[0];
+    if (host) return `http://${host}:${API_PORT}`;
+    if (typeof window !== 'undefined' && window.location?.hostname) {
+      return `http://${window.location.hostname}:${API_PORT}`;
+    }
+    return `http://localhost:${API_PORT}`;
+  }
+  console.warn('EXPO_PUBLIC_API_URL no está definida: la app no podrá conectar con el servidor.');
+  return '';
+}
+
+export const API_URL = resolveApiUrl();
 
 /** Normaliza respuestas `{ success, data }` del backend */
 export function unwrapApiPayload<T = unknown>(payload: unknown): T {
@@ -142,7 +162,20 @@ export const registerUser = async (userData: {
   return response.data;
 };
 
-export const getProfile = async (userId: number) => {
+/**
+ * Resultado de getProfile:
+ * - success: true → perfil encontrado.
+ * - notFound: true → el usuario aún no tiene perfil (ir a crear perfil).
+ * - en otro caso → error de red/servidor: NO debe interpretarse como "sin perfil" (se ofrece reintentar).
+ */
+export type ProfileResult = {
+  success: boolean;
+  data: any;
+  message?: string;
+  notFound?: boolean;
+};
+
+export const getProfile = async (userId: number): Promise<ProfileResult> => {
   try {
     const response = await api.get(`/profile/${userId}/profile`);
 
@@ -163,6 +196,7 @@ export const getProfile = async (userId: number) => {
     if (response.data?.success && !response.data.data?.profile) {
       return {
         success: false,
+        notFound: true,
         data: null,
         message: 'Usuario sin perfil',
       };
@@ -183,6 +217,7 @@ export const getProfile = async (userId: number) => {
       if (error.response.status === 404) {
         return {
           success: false,
+          notFound: true,
           data: null,
           message: 'Usuario sin perfil',
         };
@@ -432,6 +467,62 @@ export const getTrainingSessionRecommendationsWithStatus = async (sessionId: num
   };
 };
 
+export type RecommendationWaitStatus = 'ready' | 'pending' | 'none' | 'failed';
+
+export type RecommendationWaitResult = {
+  recommendations: any[];
+  /** ready: hay recomendaciones · pending: siguen generándose al agotar la espera · none/failed: terminó sin ellas */
+  status: RecommendationWaitStatus;
+  note: string | null;
+};
+
+/**
+ * Espera las recomendaciones de una sesión guiándose por el estado que informa el backend (Evidence RAG):
+ * sondeo con espera creciente (1,5 s → 6 s) hasta `maxWaitMs` (≈90 s por defecto). Un fallo de red puntual no
+ * corta la espera; si persiste al final se devuelve 'pending' para que la UI ofrezca "Actualizar".
+ */
+export const waitForTrainingRecommendations = async (
+  sessionId: number,
+  { maxWaitMs = 90000, initialDelayMs = 1500, maxDelayMs = 6000, signal }: {
+    maxWaitMs?: number;
+    initialDelayMs?: number;
+    maxDelayMs?: number;
+    signal?: { cancelled: boolean };
+  } = {}
+): Promise<RecommendationWaitResult> => {
+  const started = Date.now();
+  let delay = initialDelayMs;
+  let note: string | null = null;
+  let first = true;
+  while (!signal?.cancelled) {
+    if (!first) {
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      delay = Math.min(Math.round(delay * 1.5), maxDelayMs);
+    }
+    first = false;
+    if (signal?.cancelled) break;
+    try {
+      const res = await getTrainingSessionRecommendationsWithStatus(sessionId);
+      note = res.note;
+      if (res.recommendations.length > 0) {
+        return { recommendations: res.recommendations, status: 'ready', note };
+      }
+      if (res.status === 'none' || res.status === 'failed') {
+        return { recommendations: [], status: res.status, note };
+      }
+      // Flujo anterior (sin estado): una respuesta vacía tras unos segundos se considera definitiva
+      if (res.status === null && Date.now() - started > 20000) {
+        return { recommendations: [], status: 'none', note };
+      }
+    } catch (error: any) {
+      if (error?.status === 401 || error?.status === 403 || error?.status === 404) throw error;
+    }
+    if (Date.now() - started + delay > maxWaitMs) break;
+  }
+  return { recommendations: [], status: 'pending', note };
+};
+
+/** @deprecated Usar waitForTrainingRecommendations (estado + espera creciente). */
 export const pollTrainingRecommendations = async (
   sessionId: number,
   maxAttempts = 5,
@@ -513,6 +604,26 @@ export const updateNotificationPreferences = async (
     console.error('Error updating notification preferences:', error);
     throw error;
   }
+};
+
+// ---- Cuenta ----
+
+/** Cambia la contraseña; el backend revoca los demás tokens y devuelve uno nuevo. */
+export const changePassword = async (currentPassword: string, newPassword: string) => {
+  const response = await api.put('/auth/password', { currentPassword, newPassword });
+  return response.data as { success: boolean; message: string; token: string; user: any };
+};
+
+/** Cierra la sesión en todos los dispositivos (revoca todos los tokens del usuario). */
+export const logoutAllDevices = async () => {
+  const response = await api.post('/auth/logout-all');
+  return response.data;
+};
+
+/** Elimina la cuenta y todos sus datos. Requiere la contraseña. */
+export const deleteAccount = async (password: string) => {
+  const response = await api.delete('/auth/account', { data: { password } });
+  return response.data;
 };
 
 export default api;

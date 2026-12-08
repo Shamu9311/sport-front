@@ -34,6 +34,7 @@ import SelectField from '../../src/components/SelectField';
 import Toast from 'react-native-toast-message';
 import { notify } from '../../src/services/feedback';
 import ErrorState from '../../src/components/ui/ErrorState';
+import AccountSecuritySection from '../../src/components/AccountSecuritySection';
 import { profileValueLabel } from '../../src/utils/format';
 
 // Tipos (sin cambios)
@@ -186,8 +187,7 @@ const ProfileScreen = () => {
       destructive: true,
     });
     if (!ok) return;
-    await logout();
-    router.replace('/login');
+    await logout(); // AuthContext lleva al login
   };
 
   // Manejadores de notificaciones
@@ -537,9 +537,16 @@ const ProfileScreen = () => {
         </View>
       </View>
 
+      <AccountSecuritySection />
+
       {/* Botones de acción */}
       <View style={styles.buttonContainer}>
-        <TouchableOpacity style={styles.editButton} onPress={handleEditProfile}>
+        <TouchableOpacity
+          style={styles.editButton}
+          onPress={handleEditProfile}
+          accessibilityRole='button'
+          accessibilityLabel='Editar perfil'
+        >
           <Ionicons name='create-outline' size={22} color={colors.textOnPrimary} />
           <Text style={styles.buttonText}>Editar Perfil</Text>
         </TouchableOpacity>

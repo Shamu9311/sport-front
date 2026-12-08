@@ -1,8 +1,9 @@
 // app/_layout.tsx
+import '../src/utils/silenceConsole';
 import React, { useEffect } from 'react';
 import { Stack } from 'expo-router';
 import { AuthProvider, useAuth } from '../src/context/AuthContext';
-import { ActivityIndicator, View } from 'react-native';
+import { View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import NetworkErrorBanner from '../src/components/NetworkErrorBanner';
 import { AppErrorBoundary } from '../src/components/AppErrorBoundary';
@@ -21,7 +22,9 @@ import {
 import * as SplashScreen from 'expo-splash-screen';
 import Toast from 'react-native-toast-message';
 
-SplashScreen.preventAutoHideAsync();
+// El splash nativo se mantiene hasta tener fuentes Y sesión cargadas (antes se veía un spinner intermedio
+// entre el splash y la primera pantalla).
+SplashScreen.preventAutoHideAsync().catch(() => {});
 
 export default function RootLayout() {
   const [fontsLoaded] = useFonts({
@@ -32,24 +35,8 @@ export default function RootLayout() {
     Inter_800ExtraBold,
   });
 
-  useEffect(() => {
-    if (!fontsLoaded) return;
-    SplashScreen.hideAsync();
-  }, [fontsLoaded]);
-
   if (!fontsLoaded) {
-    return (
-      <View
-        style={{
-          flex: 1,
-          justifyContent: 'center',
-          alignItems: 'center',
-          backgroundColor: colors.background,
-        }}
-      >
-        <ActivityIndicator size="large" color={colors.primary} />
-      </View>
-    );
+    return null; // sigue visible el splash nativo
   }
 
   return (
@@ -73,20 +60,16 @@ export default function RootLayout() {
 
 function RootLayoutNav() {
   const { isLoadingAuth } = useAuth();
+  const splashHiddenRef = React.useRef(false);
 
-  if (isLoadingAuth) {
-    return (
-      <View
-        style={{
-          flex: 1,
-          justifyContent: 'center',
-          alignItems: 'center',
-          backgroundColor: colors.background,
-        }}
-      >
-        <ActivityIndicator size="large" color={colors.primary} />
-      </View>
-    );
+  useEffect(() => {
+    if (isLoadingAuth || splashHiddenRef.current) return;
+    splashHiddenRef.current = true;
+    SplashScreen.hideAsync().catch(() => {});
+  }, [isLoadingAuth]);
+
+  if (isLoadingAuth && !splashHiddenRef.current) {
+    return <View style={{ flex: 1, backgroundColor: colors.background }} />;
   }
 
   return (

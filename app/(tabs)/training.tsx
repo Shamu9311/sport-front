@@ -6,6 +6,7 @@ import {
   TouchableOpacity,
   SectionList,
   RefreshControl,
+  AppState,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
@@ -21,7 +22,8 @@ import {
   deleteTrainingSession,
   getTrainingSession,
   getNotificationPreferences,
-  pollTrainingRecommendations,
+  waitForTrainingRecommendations,
+  RecommendationWaitStatus,
 } from '../../src/services/api';
 import TrainingSessionItem from '../../src/components/TrainingSessionItem';
 import AddTrainingModal from '../../src/components/AddTrainingModal';
@@ -54,11 +56,37 @@ export default function TrainingScreen() {
     SavedRecommendation[] | null
   >(null);
   const [prefetchedRecsLoading, setPrefetchedRecsLoading] = useState(false);
+  const [prefetchedRecsStatus, setPrefetchedRecsStatus] = useState<RecommendationWaitStatus | null>(null);
+  const [prefetchedRecsNote, setPrefetchedRecsNote] = useState<string | null>(null);
+  const recsWaitRef = useRef<{ cancelled: boolean } | null>(null);
   const [usePrefetchedRecs, setUsePrefetchedRecs] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const isFetchingRef = useRef(false);
   const savedEditRef = useRef(false);
-  const pendingDeletesRef = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map());
+  // Borrados pendientes de confirmar (ventana de "Deshacer"): temporizador + función que confirma en el servidor
+  const pendingDeletesRef = useRef<
+    Map<number, { timer: ReturnType<typeof setTimeout>; commit: () => Promise<void> }>
+  >(new Map());
+
+  // Si la pantalla se desmonta o la app pasa a segundo plano durante la ventana de deshacer, el borrado se
+  // confirma en ese momento (antes se perdía: el entrenamiento "eliminado" reaparecía al volver).
+  const flushPendingDeletes = () => {
+    pendingDeletesRef.current.forEach(({ timer, commit }) => {
+      clearTimeout(timer);
+      void commit();
+    });
+    pendingDeletesRef.current.clear();
+  };
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'background' || state === 'inactive') flushPendingDeletes();
+    });
+    return () => {
+      sub.remove();
+      flushPendingDeletes();
+      if (recsWaitRef.current) recsWaitRef.current.cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (user?.id) {
@@ -142,74 +170,88 @@ export default function TrainingScreen() {
     savedEditRef.current = false;
   };
 
+  /**
+   * Espera única (guiada por el estado del backend) de las recomendaciones de una sesión recién guardada.
+   * Se muestra en el detalle; si al agotar la espera siguen pendientes, el detalle ofrece "Actualizar".
+   */
+  const waitRecommendationsFor = async (session: TrainingSession) => {
+    if (recsWaitRef.current) recsWaitRef.current.cancelled = true;
+    const signal = { cancelled: false };
+    recsWaitRef.current = signal;
+    setPrefetchedRecommendations(null);
+    setPrefetchedRecsStatus(null);
+    setPrefetchedRecsNote(null);
+    setPrefetchedRecsLoading(true);
+    setUsePrefetchedRecs(true);
+    try {
+      const result = await waitForTrainingRecommendations(session.session_id, { signal });
+      if (signal.cancelled) return;
+      setPrefetchedRecommendations(result.recommendations as SavedRecommendation[]);
+      setPrefetchedRecsStatus(result.status);
+      setPrefetchedRecsNote(result.note);
+      if (result.recommendations.length > 0) {
+        await scheduleConsumptionNotifications(session, result.recommendations as SavedRecommendation[]);
+      }
+    } catch (error) {
+      if (signal.cancelled) return;
+      console.error('Error esperando recomendaciones:', error);
+      setPrefetchedRecommendations([]);
+      setPrefetchedRecsStatus('pending');
+    } finally {
+      if (!signal.cancelled) setPrefetchedRecsLoading(false);
+    }
+  };
+
   const handleSaveTraining = async (trainingData: Record<string, unknown>) => {
     if (!user || !user.id) return;
 
+    const isEdit = formMode === 'edit' && !!editingSession;
+    let savedSessionId: number | null = null;
+    let regenerating = false;
+
+    // 1) Guardar. Solo un fallo aquí es "no se pudo guardar" (el formulario sigue abierto para reintentar).
     try {
-      if (formMode === 'edit' && editingSession) {
+      if (isEdit && editingSession) {
         const response = await updateTrainingSession(editingSession.session_id, trainingData);
         savedEditRef.current = true;
-        setShowAddModal(false);
-        await fetchTrainingSessions(true);
-        notify.success('Cambios guardados', {
-          text2: response.recommendationsRegenerating
-            ? 'Actualizando tus recomendaciones…'
-            : undefined,
-        });
-        const updated = await getTrainingSession(editingSession.session_id);
-        setSelectedSession(updated);
-        setPrefetchedRecommendations(null);
-        setPrefetchedRecsLoading(!!response.recommendationsRegenerating);
-        setUsePrefetchedRecs(!!response.recommendationsRegenerating);
-        setShowDetailModal(true);
-        if (response.recommendationsRegenerating) {
-          const recommendations = await pollTrainingRecommendations(updated.session_id);
-          setPrefetchedRecommendations(recommendations);
-          setPrefetchedRecsLoading(false);
-          if (recommendations.length > 0) {
-            await scheduleConsumptionNotifications(updated, recommendations);
-          }
-        }
-        return;
-      }
-
-      const newSession = await createTrainingSession({
-        userId: user.id,
-        ...trainingData,
-      });
-      setShowAddModal(false);
-
-      // Obtener la sesión y abrir el modal inmediatamente
-      // El modal se encargará de reintentar obtener las recomendaciones
-      if (newSession && newSession.session_id) {
-        const fullSession = await getTrainingSession(newSession.session_id);
-        setSelectedSession(fullSession);
-        setPrefetchedRecommendations(null);
-        setPrefetchedRecsLoading(true);
-        setUsePrefetchedRecs(true);
-        setShowDetailModal(true);
-
-        const [recommendations] = await Promise.all([
-          pollTrainingRecommendations(fullSession.session_id),
-          fetchTrainingSessions(true),
-        ]);
-
-        if (recommendations.length > 0) {
-          setPrefetchedRecommendations(recommendations);
-          setPrefetchedRecsLoading(false);
-          await scheduleConsumptionNotifications(fullSession, recommendations);
-        } else {
-          setUsePrefetchedRecs(false);
-          setPrefetchedRecsLoading(false);
-        }
+        savedSessionId = editingSession.session_id;
+        regenerating = !!response?.recommendationsRegenerating;
       } else {
-        await fetchTrainingSessions(true);
+        const newSession = (await createTrainingSession({ userId: user.id, ...trainingData })) as { session_id?: number } | null;
+        savedSessionId = newSession?.session_id ?? null;
+        regenerating = true;
       }
-
     } catch (error) {
       console.error('Error saving training session:', error);
       notify.fromError(error, 'No se pudo guardar el entrenamiento');
       throw error;
+    }
+
+    // 2) Ya está guardado: lo que falle a partir de aquí no debe presentarse como error de guardado
+    // (antes un fallo al leer la sesión o las recomendaciones mostraba "No se pudo guardar" y el usuario
+    // volvía a crearlo, duplicándolo).
+    setShowAddModal(false);
+    notify.success(isEdit ? 'Cambios guardados' : 'Entrenamiento guardado', {
+      text2: regenerating ? 'Preparando tus recomendaciones…' : undefined,
+    });
+    void fetchTrainingSessions(true);
+    if (!savedSessionId) return;
+
+    try {
+      const fullSession = (await getTrainingSession(savedSessionId)) as TrainingSession;
+      setSelectedSession(fullSession);
+      if (regenerating) {
+        setShowDetailModal(true);
+        void waitRecommendationsFor(fullSession);
+      } else {
+        setUsePrefetchedRecs(false);
+        setShowDetailModal(true);
+      }
+    } catch (error) {
+      console.error('Entrenamiento guardado, pero no se pudo abrir el detalle:', error);
+      notify.info('Tu entrenamiento se guardó', {
+        text2: 'Ábrelo desde la lista para ver tus recomendaciones.',
+      });
     }
   };
 
@@ -270,6 +312,7 @@ export default function TrainingScreen() {
   };
 
   const handleSessionPress = (session: TrainingSession) => {
+    if (recsWaitRef.current) recsWaitRef.current.cancelled = true;
     setUsePrefetchedRecs(false);
     setPrefetchedRecommendations(null);
     setPrefetchedRecsLoading(false);
@@ -296,7 +339,7 @@ export default function TrainingScreen() {
       });
     };
 
-    const timer = setTimeout(async () => {
+    const commit = async () => {
       pendingDeletesRef.current.delete(sessionId);
       try {
         await NotificationService.cancelSessionNotifications(sessionId);
@@ -310,9 +353,10 @@ export default function TrainingScreen() {
           text2: 'El entrenamiento fue restaurado. Intenta de nuevo.',
         });
       }
-    }, UNDO_DELETE_MS);
+    };
+    const timer = setTimeout(() => void commit(), UNDO_DELETE_MS);
 
-    pendingDeletesRef.current.set(sessionId, timer);
+    pendingDeletesRef.current.set(sessionId, { timer, commit });
 
     if (showSwipeHint) {
       AsyncStorage.setItem(SWIPE_HINT_KEY, '1');
@@ -328,7 +372,7 @@ export default function TrainingScreen() {
       onPress: () => {
         const pending = pendingDeletesRef.current.get(sessionId);
         if (pending) {
-          clearTimeout(pending);
+          clearTimeout(pending.timer);
           pendingDeletesRef.current.delete(sessionId);
           restoreSession();
         }
@@ -447,6 +491,11 @@ export default function TrainingScreen() {
             usePrefetchedRecommendations={usePrefetchedRecs}
             prefetchedRecommendations={prefetchedRecommendations}
             prefetchedRecommendationsLoading={prefetchedRecsLoading}
+            prefetchedRecommendationsStatus={prefetchedRecsStatus}
+            prefetchedRecommendationsNote={prefetchedRecsNote}
+            onRefreshRecommendations={() => {
+              if (selectedSession) void waitRecommendationsFor(selectedSession);
+            }}
             onEdit={openEditModal}
           />
         )}

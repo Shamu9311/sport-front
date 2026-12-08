@@ -17,11 +17,17 @@ export default function ErrorState({
   style,
 }: ErrorStateProps) {
   return (
-    <View style={[styles.wrap, style]}>
+    <View style={[styles.wrap, style]} accessibilityLiveRegion="polite">
       <Ionicons name="alert-circle" size={56} color={colors.error} style={styles.icon} />
       <Text style={styles.message}>{message}</Text>
       {onRetry ? (
-        <TouchableOpacity style={styles.retryBtn} onPress={onRetry} activeOpacity={0.85}>
+        <TouchableOpacity
+          style={styles.retryBtn}
+          onPress={onRetry}
+          activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityLabel={retryLabel}
+        >
           <Ionicons name="refresh" size={20} color={colors.textOnPrimary} />
           <Text style={styles.retryText}>{retryLabel}</Text>
         </TouchableOpacity>

@@ -5,7 +5,10 @@ import { getProfile } from '../services/api';
 import { setSessionInvalidatedHandler } from '../services/sessionInvalidation';
 import NotificationService from '../services/notificationService';
 import { saveToken, getToken, removeToken } from '../services/tokenStorage';
-import { isJwtExpired } from '../utils/jwt';
+import { isJwtExpired, decodeJwtPayload } from '../utils/jwt';
+import { AppState } from 'react-native';
+import { notifySessionInvalidated } from '../services/sessionInvalidation';
+import { setSessionExpiredNoticePending } from '../services/lastLoginEmail';
 import { notify } from '../services/feedback';
 import { usePathname, useRouter, useSegments } from 'expo-router';
 
@@ -23,7 +26,11 @@ interface AuthContextType {
   hasProfile: boolean | null; // null significa que aún no se ha verificado
   isCheckingProfile: boolean;
   profileVerified: boolean; // Nuevo flag para indicar que la verificación ha terminado
+  /** Error de red/servidor al verificar el perfil (distinto de "no tiene perfil"). */
+  profileError: string | null;
   login: (userData: User, token?: string) => Promise<void>;
+  /** Sustituye el token guardado (p. ej. tras cambiar la contraseña). */
+  updateToken: (token: string) => Promise<void>;
   logout: () => Promise<void>;
   checkUserProfile: () => Promise<boolean>;
   setHasProfile: (value: boolean) => void;
@@ -39,6 +46,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [hasProfile, setHasProfile] = useState<boolean | null>(null);
   const [isCheckingProfile, setIsCheckingProfile] = useState(false);
   const [profileVerified, setProfileVerified] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
   const [redirectingFromAuth, setRedirectingFromAuth] = useState(false);
   const [isMounted, setIsMounted] = useState(false);
 
@@ -93,24 +101,31 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
     setIsCheckingProfile(true);
     setProfileVerified(false); // Reiniciamos el flag de verificación completa
+    setProfileError(null);
 
     try {
       const response = await getProfile(user.id);
-      // Verificar si el perfil existe en la respuesta
-      const profileExists = response?.success && response.data?.profile !== null;
-
-      // Actualizar el estado del perfil
-      setHasProfile(profileExists);
-
-      // Marcar la verificación como completa
-      setProfileVerified(true);
-
-      return profileExists;
-    } catch (error) {
-      // Este catch solo se ejecutará para errores no manejados en getProfile
+      if (response?.success && response.data?.profile) {
+        setHasProfile(true);
+        setProfileVerified(true);
+        return true;
+      }
+      if (response?.notFound) {
+        // Solo un "no existe" confirmado lleva a crear perfil
+        setHasProfile(false);
+        setProfileVerified(true);
+        return false;
+      }
+      // Error de red/servidor: no se asume "sin perfil" (evita sobrescribir un perfil existente).
+      // La pantalla de carga muestra el error con Reintentar / Cerrar sesión.
+      setHasProfile(null);
+      setProfileError(response?.message || 'No se pudo verificar tu perfil');
+      return false;
+    } catch (error: any) {
+      if (error?.status === 401) return false; // el interceptor ya invalida la sesión
       console.error('Error verificando perfil de usuario:', error);
-      setHasProfile(false);
-      setProfileVerified(true); // Aún con error, la verificación está completa
+      setHasProfile(null);
+      setProfileError(error?.message || 'No se pudo verificar tu perfil');
       return false;
     } finally {
       setIsCheckingProfile(false);
@@ -133,12 +148,23 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       return;
     }
 
+    if (user && profileError) {
+      // Error al verificar el perfil: se queda en la pantalla de carga, que ofrece reintentar
+      if (!isLoadingProfileRoute) {
+        if (pathname && pathname !== '/' && !isPublicRoute) pendingRouteRef.current = pathname;
+        router.replace('/loading-profile');
+      }
+      return;
+    }
+
     if (isCheckingProfile && user) {
-      const allowedDuringCheck = ['loading-profile', 'create-profile', 'login', 'register'];
+      // Tras iniciar sesión/registrarse (rutas públicas) también se pasa por la pantalla de carga: la navegación
+      // la decide solo AuthContext (antes la hacían también login/registro y competían).
+      const allowedDuringCheck = ['loading-profile', 'create-profile'];
       if (!allowedDuringCheck.includes(seg)) {
         // Recordar la ruta pedida (deep link / URL directa) para volver a ella tras verificar el perfil.
         // Antes siempre se terminaba en Inicio.
-        if (pathname && pathname !== '/') {
+        if (pathname && pathname !== '/' && !isPublicRoute) {
           pendingRouteRef.current = pathname;
         }
         router.replace('/loading-profile');
@@ -188,6 +214,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     } else {
       setHasProfile(null);
       setProfileVerified(false);
+      setProfileError(null);
     }
   }, [user]);
 
@@ -207,6 +234,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       setUserToken(null);
       setHasProfile(null);
       setProfileVerified(false);
+      setProfileError(null);
       setIsCheckingProfile(false);
       lastNavigationRef.current = '';
       if (mountedRef.current) {
@@ -232,7 +260,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       return;
     }
 
-    if (user && isCheckingProfile) {
+    if (user && (isCheckingProfile || profileError)) {
       handleRouteChanges();
       return;
     }
@@ -244,7 +272,39 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         handleRouteChanges();
       }
     }
-  }, [user?.id, hasProfile, profileVerified, segments[0], isLoadingAuth, isCheckingProfile, isMounted]);
+  }, [user?.id, hasProfile, profileVerified, profileError, segments[0], isLoadingAuth, isCheckingProfile, isMounted]);
+
+  // Caducidad del JWT con la app abierta o al volver de segundo plano: antes solo se comprobaba al arrancar,
+  // y el usuario descubría la sesión vencida con un error en mitad de una acción.
+  useEffect(() => {
+    if (!userToken) return;
+    const expireNow = async () => {
+      if (!isJwtExpired(userToken, 0)) return;
+      try {
+        await AsyncStorage.removeItem('user');
+        await removeToken();
+        await setSessionExpiredNoticePending();
+      } catch (e) {
+        console.error('Error clearing expired session:', e);
+      }
+      notifySessionInvalidated();
+    };
+    const exp = decodeJwtPayload(userToken)?.exp;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    if (typeof exp === 'number') {
+      const ms = exp * 1000 - Date.now();
+      // setTimeout admite como máximo ~24,8 días; los tokens de la app duran 7
+      if (ms <= 0) void expireNow();
+      else if (ms < 2_000_000_000) timer = setTimeout(() => void expireNow(), ms + 1000);
+    }
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void expireNow();
+    });
+    return () => {
+      if (timer) clearTimeout(timer);
+      sub.remove();
+    };
+  }, [userToken]);
 
   // Resetear el flag de redirección cuando cambia la ruta
   useEffect(() => {
@@ -271,6 +331,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
+  const updateToken = async (token: string) => {
+    await saveToken(token);
+    setUserToken(token);
+  };
+
   const logout = async () => {
     try {
       await NotificationService.cancelAllNotifications();
@@ -282,6 +347,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       setUserToken(null);
       setHasProfile(null);
       setProfileVerified(false);
+      setProfileError(null);
     } catch (error) {
       console.error('Error during logout:', error);
     }
@@ -296,7 +362,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         hasProfile,
         isCheckingProfile,
         profileVerified,
+        profileError,
         login,
+        updateToken,
         logout,
         checkUserProfile,
         setHasProfile,

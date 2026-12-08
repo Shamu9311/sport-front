@@ -1,12 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
-  View,
   Image,
   StyleSheet,
   KeyboardAvoidingView,
-  Keyboard,
-  TouchableWithoutFeedback,
   Platform,
+  ScrollView,
+  TextInput,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import TextField from '../src/components/ui/TextField';
@@ -26,6 +25,7 @@ const LoginScreen = () => {
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({});
+  const passwordRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   useEffect(() => {
     getLastLoginEmail().then((stored) => {
@@ -49,9 +49,10 @@ const LoginScreen = () => {
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length) return;
 
+    if (isLoading) return;
     setIsLoading(true);
     try {
-      await submitLogin({
+      const ok = await submitLogin({
         email,
         password,
         onMissingFields: () => setErrors({ email: 'Completa todos los campos' }),
@@ -59,7 +60,8 @@ const LoginScreen = () => {
         onIncompleteUser: () => notify.error('Datos de usuario incompletos'),
         onError: (message) => notify.error(message),
       });
-      await saveLastLoginEmail(email);
+      // Solo se recuerda el correo de un inicio de sesión correcto
+      if (ok) await saveLastLoginEmail(email);
     } finally {
       setIsLoading(false);
     }
@@ -71,8 +73,11 @@ const LoginScreen = () => {
         style={styles.keyboardView}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
-          <View style={styles.container}>
+        <ScrollView
+          contentContainerStyle={styles.container}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+        >
             <Image
               source={require('../assets/images/login.png')}
               style={styles.logo}
@@ -87,9 +92,16 @@ const LoginScreen = () => {
               }}
               keyboardType="email-address"
               autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="email"
+              textContentType="username"
+              returnKeyType="next"
+              submitBehavior="submit"
+              onSubmitEditing={() => passwordRef.current?.focus()}
               error={errors.email}
             />
             <TextField
+              ref={passwordRef}
               label="Contraseña"
               value={password}
               onChangeText={(t) => {
@@ -98,6 +110,11 @@ const LoginScreen = () => {
               }}
               secureToggle
               secureTextEntry
+              autoCapitalize="none"
+              autoComplete="current-password"
+              textContentType="password"
+              returnKeyType="go"
+              onSubmitEditing={handleLogin}
               error={errors.password}
             />
             <CustomButton
@@ -120,8 +137,7 @@ const LoginScreen = () => {
               onPress={() => router.push('/register')}
               style={styles.buttonSecondary}
             />
-          </View>
-        </TouchableWithoutFeedback>
+        </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -131,8 +147,9 @@ const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: colors.background },
   keyboardView: { flex: 1 },
   container: {
-    flex: 1,
+    flexGrow: 1,
     paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.xl,
     justifyContent: 'center',
     maxWidth: 440,
     width: '100%',

@@ -19,6 +19,7 @@ import CustomButton from '../src/components/CustomButton';
 import { notify } from '../src/services/feedback';
 import { Picker } from '@react-native-picker/picker';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { withAuthGuard } from '../src/components/RequireAuth';
 
 // Valores alineados con ENUMs MySQL y con la edición de perfil (profile.tsx)
 type Gender = 'hombre' | 'mujer' | 'otro' | 'prefiero no decir';
@@ -979,4 +980,4 @@ const styles = StyleSheet.create({
   },
 });
 
-export default CreateProfileScreen;
+export default withAuthGuard(CreateProfileScreen);

@@ -11,6 +11,7 @@ jest.mock('../src/services/api', () => ({
     feedback: [{ product_id: 1, feedback: 'positivo' }],
   })),
   unwrapApiPayload: (payload: unknown) => payload,
+  waitForTrainingRecommendations: jest.fn(async () => ({ recommendations: [], status: 'pending', note: null })),
 }));
 
 describe('TrainingDetailModal', () => {
@@ -298,5 +299,42 @@ describe('TrainingDetailModal', () => {
     );
     expect(screen.getByText('Editar')).toBeTruthy();
     expect(screen.getByLabelText('Volver a entrenamientos')).toBeTruthy();
+  });
+  it('si las recomendaciones siguen pendientes muestra "Seguimos preparando" con Actualizar', async () => {
+    const onRefresh = jest.fn();
+    await render(
+      <TrainingDetailModal
+        visible
+        onClose={jest.fn()}
+        session={session}
+        userId={1}
+        usePrefetchedRecommendations
+        prefetchedRecommendations={[]}
+        prefetchedRecommendationsLoading={false}
+        prefetchedRecommendationsStatus="pending"
+        onRefreshRecommendations={onRefresh}
+      />
+    );
+    expect(screen.getByText('Seguimos preparando tus recomendaciones…')).toBeTruthy();
+    fireEvent.press(screen.getByLabelText('Actualizar recomendaciones'));
+    expect(onRefresh).toHaveBeenCalled();
+  });
+
+  it('estado none: muestra la nota del backend y no ofrece actualizar', async () => {
+    await render(
+      <TrainingDetailModal
+        visible
+        onClose={jest.fn()}
+        session={session}
+        userId={1}
+        usePrefetchedRecommendations
+        prefetchedRecommendations={[]}
+        prefetchedRecommendationsLoading={false}
+        prefetchedRecommendationsStatus="none"
+        prefetchedRecommendationsNote="Sin evidencia suficiente para esta sesión."
+      />
+    );
+    expect(screen.getByText('Sin evidencia suficiente para esta sesión.')).toBeTruthy();
+    expect(screen.queryByLabelText('Actualizar recomendaciones')).toBeNull();
   });
 });

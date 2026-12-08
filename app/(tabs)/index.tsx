@@ -7,6 +7,7 @@ import {
   ScrollView,
   TouchableOpacity,
   Animated,
+  RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -24,6 +25,7 @@ import SectionHeader from '../../src/components/ui/SectionHeader';
 import AppCard from '../../src/components/ui/AppCard';
 import ScreenHero from '../../src/components/ui/ScreenHero';
 import PressableScale from '../../src/components/ui/PressableScale';
+import ErrorState from '../../src/components/ui/ErrorState';
 import { colors, shadows, spacing, radius, fontFamily } from '../../src/theme';
 import { slotLabel } from '../../src/utils/recommendationSlots';
 import {
@@ -95,6 +97,10 @@ const HomeScreen = () => {
     thisWeek: 0,
   });
   const [statsLoading, setStatsLoading] = useState(true);
+  const [statsError, setStatsError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  // El esqueleto solo se muestra en la primera carga; al volver a la pestaña se actualiza sin parpadeo
+  const hasLoadedRef = useRef(false);
   const [featuredSession, setFeaturedSession] = useState<{ session: any; upcoming: boolean } | null>(null);
   const [featuredRecs, setFeaturedRecs] = useState<any[]>([]);
   const [currentFeature, setCurrentFeature] = useState(0);
@@ -129,19 +135,17 @@ const HomeScreen = () => {
       return;
     }
 
-    setStatsLoading(true);
+    if (!hasLoadedRef.current) setStatsLoading(true);
     try {
       const sessions = await getUserTrainingSessions(user.id);
 
-      const now = new Date();
-      const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+      // "Esta semana" y "Tiempo total" cuentan solo entrenamientos ya realizados (sin los programados a futuro)
+      const nowMs = Date.now();
+      const weekAgo = nowMs - 7 * 24 * 60 * 60 * 1000;
+      const done = sessions.filter((s: any) => sessionStart(s) <= nowMs);
+      const thisWeekSessions = done.filter((s: any) => sessionStart(s) >= weekAgo);
 
-      const thisWeekSessions = sessions.filter((s: any) => {
-        const sessionDate = new Date(s.session_date);
-        return sessionDate >= weekAgo;
-      });
-
-      const totalMinutes = sessions.reduce(
+      const totalMinutes = done.reduce(
         (sum: number, s: any) => sum + (s.duration_min || 0),
         0
       );
@@ -165,14 +169,24 @@ const HomeScreen = () => {
       } else {
         setFeaturedRecs([]);
       }
+      setStatsError(null);
+      hasLoadedRef.current = true;
     } catch (error: any) {
       if (error?.status !== 401) {
         console.error('Error loading stats:', error);
+        // Se conservan los datos anteriores; solo sin datos previos se muestra el error a pantalla completa
+        setStatsError(error?.message || 'No se pudo cargar tu actividad');
       }
     } finally {
       setStatsLoading(false);
+      setRefreshing(false);
     }
   }, [user?.id]);
+
+  const handleRefresh = () => {
+    setRefreshing(true);
+    void loadStats();
+  };
 
   useFocusEffect(
     useCallback(() => {
@@ -195,7 +209,9 @@ const HomeScreen = () => {
   };
 
   // Onboarding visible para usuarios sin entrenamientos; usuarios activos ven solo su actividad
-  const showOnboarding = !user || (!statsLoading && stats.trainings === 0);
+  // (con error de carga no se asume "usuario nuevo": se muestra el error con Reintentar)
+  const showOnboarding = !user || (!statsLoading && !statsError && hasLoadedRef.current && stats.trainings === 0);
+  const statsFailedWithoutData = !!statsError && !hasLoadedRef.current;
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
@@ -204,6 +220,14 @@ const HomeScreen = () => {
         style={styles.scrollView}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={handleRefresh}
+            tintColor={colors.primary}
+            colors={[colors.primary]}
+          />
+        }
       >
         <ScreenHero>
           <Animated.View style={[styles.logoContainer, { opacity: fadeAnim }]}>
@@ -221,6 +245,15 @@ const HomeScreen = () => {
             <SectionHeader title="Tu actividad" overline="Resumen de rendimiento" />
             {statsLoading ? (
               <SkeletonLoader type="stats" />
+            ) : statsFailedWithoutData ? (
+              <ErrorState
+                message="No pudimos cargar tu actividad. Revisa tu conexión."
+                onRetry={() => {
+                  setStatsLoading(true);
+                  void loadStats();
+                }}
+                style={styles.statsError}
+              />
             ) : (
               <View style={styles.metricsRow}>
                 <MetricCard
@@ -404,6 +437,10 @@ const HomeScreen = () => {
 };
 
 const styles = StyleSheet.create({
+  statsError: {
+    flex: 0,
+    paddingVertical: spacing.xl,
+  },
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,

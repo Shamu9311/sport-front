@@ -2,6 +2,12 @@ import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 
+// Almacenamiento del JWT:
+// - iOS/Android: expo-secure-store (Keychain / Keystore cifrado).
+// - Web: AsyncStorage = localStorage. Es accesible desde JavaScript, así que un XSS podría leerlo. Riesgo aceptado
+//   porque la versión web solo se usa para desarrollo/demostración; mitigaciones: tokens con caducidad (7 d),
+//   revocación en el servidor (token_version: logout global, cambio de contraseña) y sin HTML dinámico en la app.
+//   Para publicar la web habría que pasar a una cookie httpOnly + SameSite emitida por el backend.
 const TOKEN_KEY = 'auth_token';
 const LEGACY_TOKEN_KEY = 'token';
 

@@ -21,6 +21,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import SkeletonLoader from '../../src/components/SkeletonLoader';
 import FilterChip from '../../src/components/ui/FilterChip';
 import EmptyState from '../../src/components/ui/EmptyState';
+import ErrorState from '../../src/components/ui/ErrorState';
 import PressableScale from '../../src/components/ui/PressableScale';
 import ProductImageFrame from '../../src/components/ui/ProductImageFrame';
 import { colors, fontFamily, radius, shadows, spacing } from '../../src/theme';
@@ -78,6 +79,11 @@ const ProductListScreen = () => {
   const [hasMore, setHasMore] = useState(true);
   const [currentPage, setCurrentPage] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  // Error de carga sin datos que mostrar: pantalla de error con Reintentar (antes: toast + lista vacía,
+  // que parecía "no hay productos")
+  const [loadError, setLoadError] = useState<string | null>(null);
+  // Cada búsqueda lleva un id: si llega la respuesta de una búsqueda anterior (más lenta), se descarta
+  const searchRequestIdRef = useRef(0);
   const pageSize = 20;
   const filterEffectArmedRef = useRef(false);
   const searchDebounceArmedRef = useRef(false);
@@ -97,10 +103,13 @@ const ProductListScreen = () => {
   useEffect(() => {
     const fetchProductData = async () => {
       setLoading(true);
+      setLoadError(null);
+      const requestId = ++searchRequestIdRef.current;
+      // Las categorías son secundarias: si fallan, los productos se muestran igualmente
+      getProductCategories()
+        .then((categoriesResponse) => setCategories(categoriesResponse))
+        .catch((error) => console.error('Error loading categories:', error));
       try {
-        const categoriesResponse = await getProductCategories();
-        setCategories(categoriesResponse);
-
         // Cargar productos por defecto (con paginación)
         const result = await withMinimumDuration(
           searchProducts({
@@ -113,20 +122,18 @@ const ProductListScreen = () => {
           }),
           MIN_SKELETON_MS
         );
+        if (requestId !== searchRequestIdRef.current) return;
         setProducts(result.products);
         setProductCount(result.total);
         setHasMore(result.hasMore);
         setCurrentPage(1);
         setSelectedCategory(null); // null = "Todos"
-      } catch (error) {
+      } catch (error: any) {
+        if (requestId !== searchRequestIdRef.current) return;
         console.error('Error loading products:', error);
-        Toast.show({
-          type: 'error',
-          text1: 'Error al cargar productos',
-          text2: 'Verifica tu conexión e intenta de nuevo.',
-        });
+        setLoadError(error?.message || 'No se pudieron cargar los productos');
       } finally {
-        setLoading(false);
+        if (requestId === searchRequestIdRef.current) setLoading(false);
       }
     };
 
@@ -135,6 +142,7 @@ const ProductListScreen = () => {
 
   const handleRefresh = async () => {
     setRefreshing(true);
+    const requestId = ++searchRequestIdRef.current;
     try {
       const result = await withMinimumDuration(
         searchProducts({
@@ -146,11 +154,14 @@ const ProductListScreen = () => {
         }),
         MIN_SKELETON_MS
       );
+      if (requestId !== searchRequestIdRef.current) return;
       setProducts(result.products);
       setProductCount(result.total);
       setHasMore(result.hasMore);
       setCurrentPage(1);
+      setLoadError(null);
     } catch (error) {
+      if (requestId !== searchRequestIdRef.current) return;
       console.error('Error refreshing products:', error);
       Toast.show({
         type: 'error',
@@ -189,9 +200,12 @@ const ProductListScreen = () => {
       const q = overrides?.q !== undefined ? overrides.q : searchQuery;
       const cat = overrides?.category !== undefined ? overrides.category : selectedCategory;
       const timing = overrides?.timing !== undefined ? overrides.timing : selectedTiming;
+      // Una búsqueda nueva invalida las anteriores; "cargar más" pertenece a la búsqueda vigente
+      const requestId = resetPage ? ++searchRequestIdRef.current : searchRequestIdRef.current;
 
       try {
         if (resetPage) {
+          setLoadError(null);
           setCurrentPage(0);
           setLoading(true);
         } else {
@@ -213,6 +227,7 @@ const ProductListScreen = () => {
         const result = resetPage
           ? await withMinimumDuration(searchPromise, MIN_SKELETON_MS)
           : await searchPromise;
+        if (requestId !== searchRequestIdRef.current) return;
 
         if (resetPage) {
           setProducts(result.products);
@@ -224,21 +239,26 @@ const ProductListScreen = () => {
 
         setProductCount(result.total);
         setHasMore(result.hasMore);
-      } catch (error) {
+      } catch (error: any) {
+        if (requestId !== searchRequestIdRef.current) return;
         console.error('Error en búsqueda:', error);
-        Toast.show({
-          type: 'error',
-          text1: 'Error en la búsqueda',
-          text2: 'No se pudieron obtener los productos.',
-        });
         if (resetPage) {
           setProducts([]);
           setProductCount(0);
           setHasMore(false);
+          setLoadError(error?.message || 'No se pudieron obtener los productos');
+        } else {
+          Toast.show({
+            type: 'error',
+            text1: 'No se pudieron cargar más productos',
+            text2: 'Desliza de nuevo para reintentar.',
+          });
         }
       } finally {
-        setLoading(false);
-        setLoadingMore(false);
+        if (requestId === searchRequestIdRef.current) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
       }
     },
     [searchQuery, selectedCategory, selectedTiming, pageSize]
@@ -353,9 +373,17 @@ const ProductListScreen = () => {
               placeholderTextColor={colors.textMuted}
               value={searchQuery}
               onChangeText={setSearchQuery}
+              accessibilityLabel="Buscar productos"
+              returnKeyType="search"
+              autoCorrect={false}
             />
             {searchQuery.length > 0 && (
-              <TouchableOpacity onPress={clearSearch}>
+              <TouchableOpacity
+                onPress={clearSearch}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Borrar búsqueda"
+              >
                 <Ionicons name='close-circle' size={20} color={colors.textSecondary} />
               </TouchableOpacity>
             )}
@@ -431,7 +459,12 @@ const ProductListScreen = () => {
                   {selectedTiming === 'despues' && 'Después'}
                   {selectedTiming === 'diario' && 'Diario'}
                 </Text>
-                <TouchableOpacity onPress={removeTimingFilter}>
+                <TouchableOpacity
+                  onPress={removeTimingFilter}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Quitar filtro de momento"
+                >
                   <Ionicons name='close' size={16} color={colors.textOnPrimary} />
                 </TouchableOpacity>
               </View>
@@ -439,7 +472,12 @@ const ProductListScreen = () => {
             {searchQuery && (
               <View style={styles.filterChip}>
                 <Text style={styles.filterChipText}>{searchQuery}</Text>
-                <TouchableOpacity onPress={() => setSearchQuery('')}>
+                <TouchableOpacity
+                  onPress={() => setSearchQuery('')}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Quitar búsqueda"
+                >
                   <Ionicons name='close' size={16} color={colors.textOnPrimary} />
                 </TouchableOpacity>
               </View>
@@ -452,6 +490,11 @@ const ProductListScreen = () => {
         <View style={styles.loadingContainer}>
           <SkeletonLoader type="productList" />
         </View>
+      ) : loadError && products.length === 0 ? (
+        <ErrorState
+          message="No pudimos cargar los productos. Revisa tu conexión e inténtalo de nuevo."
+          onRetry={() => void handleSearchRef.current(true)}
+        />
       ) : (
         <FlatList
           data={products}

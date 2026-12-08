@@ -1,4 +1,3 @@
-import { useRouter } from 'expo-router';
 import { useAuth } from '../context/AuthContext';
 import { loginUser } from '../services/api';
 import { isValidEmail } from '../utils/validation';
@@ -13,10 +12,10 @@ type LoginPayload = {
 };
 
 /**
- * Flujo de login; la verificación de perfil la gestiona AuthContext vía /loading-profile.
+ * Flujo de login. Devuelve true si se inició sesión. La navegación (verificación de perfil → tabs o crear perfil)
+ * la hace AuthContext; aquí no se navega para no competir con él.
  */
 export function useLoginWithProfileRedirect() {
-  const router = useRouter();
   const { login } = useAuth();
 
   const submitLogin = async ({
@@ -26,14 +25,14 @@ export function useLoginWithProfileRedirect() {
     onMissingFields,
     onIncompleteUser,
     onError,
-  }: LoginPayload) => {
+  }: LoginPayload): Promise<boolean> => {
     if (!email || !password) {
       onMissingFields();
-      return;
+      return false;
     }
     if (!isValidEmail(email)) {
       onInvalidEmail();
-      return;
+      return false;
     }
 
     try {
@@ -41,7 +40,7 @@ export function useLoginWithProfileRedirect() {
       if (response?.user && response?.token) {
         if (!response.user.id) {
           onIncompleteUser();
-          return;
+          return false;
         }
         const userData = {
           id: response.user.id,
@@ -50,10 +49,10 @@ export function useLoginWithProfileRedirect() {
           created_at: response.user.created_at || new Date().toISOString(),
         };
         await login(userData, response.token);
-        router.replace('/loading-profile');
-      } else {
-        onIncompleteUser();
+        return true;
       }
+      onIncompleteUser();
+      return false;
     } catch (error: any) {
       console.error('Login failed:', error);
       let errorMessage = 'Ocurrió un error inesperado durante el inicio de sesión.';
@@ -63,6 +62,7 @@ export function useLoginWithProfileRedirect() {
         errorMessage = error.message;
       }
       onError(errorMessage);
+      return false;
     }
   };
 
