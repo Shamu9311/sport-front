@@ -1,3 +1,5 @@
+import type { TimingPlan } from '../types/UserTypes';
+
 /** Parsea YYYY-MM-DD como fecha local (evita desfase UTC). */
 export function parseLocalDateString(dateString: string): Date {
   const raw = dateString.split('T')[0];
@@ -94,17 +96,93 @@ export function weatherToUi(dbValue?: string | null): string {
   return map[key] || (Object.values(map).includes(key) ? key : 'soleado');
 }
 
+const listJoin = (xs: string[]) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} y ${xs[xs.length - 1]}`);
+
 /**
- * Texto de "Cuándo consumir". Antes se armaba como "<Timing> del entrenamiento", lo que producía
- * "Durante del entrenamiento", "Despues" sin tilde o "Diario del entrenamiento".
+ * "Cuándo" a partir del plan temporal del servidor (única referencia: no se reconstruye ningún calendario).
+ * Una sola toma nunca muestra un intervalo de repetición; un máximo orientativo no se presenta como pauta.
+ */
+export function formatTimingPlanWhen(tp: TimingPlan): string {
+  switch (tp.mode) {
+    case 'before':
+      return 'Antes del entrenamiento · orientativamente en la hora previa';
+    case 'after':
+      return tp.window?.basis === 'manufacturer'
+        ? `Después del entrenamiento · dentro de ~${tp.window.to_minute} min tras terminar (ficha oficial)`
+        : 'Después del entrenamiento · orientativamente en las 2 h siguientes a terminar';
+    case 'daily':
+      return 'Uso diario';
+    case 'max_only':
+      return 'Durante el entrenamiento · sin pauta fija: según tu tolerancia (máximo orientativo)';
+    case 'window': {
+      const w = tp.window;
+      const at = tp.operational_intake?.minute;
+      const byStrategy = tp.operational_intakes_by_strategy || [];
+      const names: Record<string, string> = { with_optional_minimum: 'con el plan mínimo', with_optional_maximum: 'con el plan de mayor ingesta' };
+      const when = at != null
+        ? ` (si lo eliges, aprox. min ${at})`
+        : byStrategy.length > 1
+          ? ` (si lo eliges, según la estrategia: aprox. ${byStrategy.map((x) => `min ${x.minute} ${names[x.strategy_id] ?? ''}`.trim()).join(' o ')})`
+          : '';
+      return w
+        ? `Durante el entrenamiento · ventana de la ficha oficial: min ${w.from_minute}–${w.to_minute}${when}`
+        : 'Durante el entrenamiento';
+    }
+    case 'single': {
+      const w = tp.intakes[0]?.window;
+      return w ? `Durante el entrenamiento · 1 toma, orientativamente entre el min ${w.from_minute} y el ${w.to_minute}` : 'Durante el entrenamiento · 1 toma';
+    }
+    case 'distributed': {
+      const mins = tp.intakes.map((x) => String(x.minute));
+      const every = tp.interval_minutes
+        ? ` (una cada ${tp.interval_minutes} min)`
+        : tp.interval_approx_minutes
+          ? ` (aprox. una cada ${tp.interval_approx_minutes} min)`
+          : '';
+      return `Durante el entrenamiento · ${tp.intakes.length} tomas: aprox. min ${listJoin(mins)}${every}`;
+    }
+    case 'progressive': {
+      if (tp.intakes.length === 1) {
+        const w = tp.intakes[0].window;
+        return `Durante el entrenamiento · bébela a sorbos entre el min ${w.from_minute} y el ${w.to_minute}`;
+      }
+      const ws = tp.intakes.map((x) => `min ${x.window.from_minute}–${x.window.to_minute}`);
+      return `Durante el entrenamiento · ${tp.intakes.length} porciones, cada una a sorbos en su tramo (${listJoin(ws)})`;
+    }
+    default:
+      return tp.phase === 'antes' ? 'Antes del entrenamiento' : tp.phase === 'despues' ? 'Después del entrenamiento' : 'Durante el entrenamiento';
+  }
+}
+
+/** Origen del momento de consumo (evidencia, ficha oficial o criterio del sistema). */
+export function timingBasisText(tp?: TimingPlan | null): string | null {
+  if (!tp) return null;
+  if (tp.official_instruction?.text) {
+    return tp.window?.basis === 'manufacturer'
+      ? `Ficha oficial del producto: ${tp.official_instruction.text}`
+      : `Ficha oficial del producto: ${tp.official_instruction.text} La ventana y el aviso por defecto son un criterio del sistema.`;
+  }
+  if (tp.basis === 'operational_policy') return 'Momento orientativo: criterio práctico del sistema, no un minuto fijado por la evidencia.';
+  if (tp.basis === 'manufacturer') return 'Ventana indicada por la ficha oficial; el minuto orientativo dentro de ella es un criterio del sistema.';
+  if (tp.basis === 'scientific_evidence') return 'Momento respaldado por la evidencia revisada.';
+  if (tp.mode === 'max_only') return 'Sin calendario: la evidencia fija solo un máximo orientativo.';
+  return null;
+}
+
+/**
+ * Texto de "Cuándo consumir". Con timingPlan (recomendaciones nuevas) usa SOLO el plan del servidor. Sin él
+ * (recomendaciones históricas) mantiene el formato anterior, pero una única porción nunca muestra "cada X min".
  */
 export function formatConsumptionWhen(
   timing?: string | null,
   timingMinutes?: number | null,
-  intervalMinutes?: number | null
+  intervalMinutes?: number | null,
+  timingPlan?: TimingPlan | null,
+  options: { singleServing?: boolean } = {}
 ): string {
+  if (timingPlan) return formatTimingPlanWhen(timingPlan);
   const minutes = Number(timingMinutes) || 0;
-  const interval = Number(intervalMinutes) || 0;
+  const interval = options.singleServing ? 0 : Number(intervalMinutes) || 0;
   switch ((timing || '').toLowerCase()) {
     case 'antes':
       return minutes ? `Antes del entrenamiento · ${minutes} min antes` : 'Antes del entrenamiento';

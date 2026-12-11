@@ -5,6 +5,7 @@ import type {
   RecommendationTarget,
   RecommendationUsagePlan,
   SavedRecommendation,
+  TimingStrategy,
 } from '../types/UserTypes';
 
 const PHASE_LABELS: Record<string, string> = {
@@ -62,7 +63,14 @@ export function targetText(target?: RecommendationTarget | null): string | null 
 export function usagePlanLines(plan?: RecommendationUsagePlan | null): string[] {
   if (!plan) return [];
   const lines: string[] = [];
-  if (plan.type === 'rate' && plan.servings_per_hour_max != null) {
+  const tp = plan.timing_plan;
+  if (tp && tp.strategies.length && (plan.type === 'rate' || tp.strategies.length > 1)) {
+    // Recomendaciones nuevas: cada estrategia con sus propias porciones, totales, cafeína y momentos (no se mezclan)
+    lines.push(...tp.strategies.map(strategyLine));
+    if (tp.strategies.length > 1) lines.push('Son opciones distintas: elige una; no se suman.');
+    if (plan.orientative?.note) lines.push(plan.orientative.note);
+    if (plan.contextual_target?.note) lines.push(plan.contextual_target.note);
+  } else if (plan.type === 'rate' && plan.servings_per_hour_max != null) {
     lines.push(
       plan.servings_per_hour_min != null
         ? `${fmt(plan.servings_per_hour_min)}–${fmt(plan.servings_per_hour_max)} porciones por hora en promedio` +
@@ -92,7 +100,7 @@ export function usagePlanLines(plan?: RecommendationUsagePlan | null): string[] 
       `Sus ${plan.replaces.carbohydrate_g} g de carbohidrato cuentan en el objetivo: sustituye ${fmt(plan.replaces.servings)} porción(es) de ${plan.replaces.product_name}.`
     );
   }
-  if (plan.window) {
+  if (plan.window && !tp) {
     lines.push(
       `Ventana orientativa: minutos ${plan.window.from_minute}–${plan.window.to_minute} (${plan.window.minutes === 60 ? 'última hora' : `últimos ${plan.window.minutes} min`}, según la ficha oficial).`
     );
@@ -105,6 +113,35 @@ export function usagePlanLines(plan?: RecommendationUsagePlan | null): string[] 
     lines.push(`Cafeína de todas las porciones: ${mg}${perKg}.`);
   }
   return lines;
+}
+
+/** Una estrategia del plan temporal: porciones, carbohidrato, cafeína, momentos y si genera recordatorios. */
+export function strategyLine(s: TimingStrategy): string {
+  const parts: string[] = [];
+  if (s.servings == null) {
+    parts.push(`hasta ${s.servings_max} porciones según tu tolerancia`);
+    if (s.total_carbohydrate_g_max != null) parts.push(`≤ ${s.total_carbohydrate_g_max} g de carbohidrato`);
+  } else {
+    const prods = (s.products || []).map((p) => `${p.servings} × ${p.product_name}${p.optional ? ' (opcional)' : ''}`);
+    parts.push(prods.length > 1 ? prods.join(' + ') : `${s.servings} ${s.servings === 1 ? 'porción' : 'porciones'}`);
+    if (s.total_carbohydrate_g != null) parts.push(`${s.total_carbohydrate_g} g de carbohidrato`);
+  }
+  const caf = s.caffeine_mg ?? s.caffeine_mg_max;
+  if (caf) parts.push(`${caf} mg de cafeína${s.caffeine_mg_per_kg != null ? ` (≈${fmt(s.caffeine_mg_per_kg)} mg/kg)` : ''}`);
+  if (s.intakes.length) {
+    const progressive = s.intakes.every((x) => x.mode === 'progressive');
+    parts.push(progressive
+      ? `a sorbos en ${s.intakes.map((x) => `min ${x.window.from_minute}–${x.window.to_minute}`).join(', ')}`
+      : s.intakes.length === 1
+        ? `toma única, orientativamente min ${s.intakes[0].window.from_minute}–${s.intakes[0].window.to_minute}`
+        : `tomas aprox. en los min ${s.intakes.map((x) => x.minute).join(', ')}`);
+    if (s.intakes.length > 1 && !progressive) {
+      if (s.interval_minutes) parts.push(`una cada ${s.interval_minutes} min`);
+      else if (s.interval_approx_minutes) parts.push(`aprox. una cada ${s.interval_approx_minutes} min`);
+    }
+  }
+  parts.push(s.reminders ? 'con recordatorios' : 'sin recordatorios');
+  return `${s.label}: ${parts.join(' · ')}.`;
 }
 
 /** "En total: 2–3 porción(es) … + Nootropics (40 g) ≈ 40–53 g/h." · "hasta N" si solo hay un máximo orientativo. */

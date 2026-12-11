@@ -176,7 +176,88 @@ export interface RecommendationDiscretePlan {
 }
 
 /** Plan de uso calculado por el servidor. */
+/** Origen de un momento de consumo: evidencia, ficha oficial, criterio del sistema o no determinado. */
+export type TimingBasis = 'scientific_evidence' | 'manufacturer' | 'operational_policy' | 'undetermined';
+
+export interface TimingWindow {
+  from_minute: number;
+  to_minute: number;
+  basis?: TimingBasis;
+}
+
+export interface TimingIntake {
+  /** Minuto relativo a la referencia (null en bebidas de consumo progresivo: solo ventana) */
+  minute: number | null;
+  reminder_minute: number | null;
+  window: TimingWindow;
+  mode: 'intake' | 'progressive';
+  product_id: number;
+}
+
+export interface TimingStrategy {
+  id: 'minimum' | 'maximum' | 'with_optional_minimum' | 'with_optional_maximum' | 'orientative_max' | string;
+  label: string;
+  kind?: string;
+  includes_optional: boolean;
+  servings: number | null;
+  servings_max?: number | null;
+  products?: { product_id: number; product_name: string; servings: number; carbohydrate_g?: number; caffeine_mg?: number; optional?: boolean }[];
+  total_carbohydrate_g?: number | null;
+  total_carbohydrate_g_max?: number | null;
+  caffeine_mg?: number | null;
+  caffeine_mg_max?: number | null;
+  caffeine_mg_per_kg?: number | null;
+  intakes: TimingIntake[];
+  interval_minutes?: number | null;
+  interval_approx_minutes?: number | null;
+  constraints?: string[];
+  reminders: boolean;
+  basis?: TimingBasis;
+}
+
+export interface TimingReminder {
+  reference: 'session_start' | 'session_end' | 'daily';
+  /** Minutos relativos a la referencia (negativo = antes). null en recordatorios diarios. */
+  minute: number | null;
+  kind: 'intake' | 'progressive_start' | 'before' | 'after' | 'daily';
+  label: string;
+}
+
+/** Plan temporal fijado por el servidor (usage_plan.timing_plan). El cliente no reconstruye calendarios. */
+export interface TimingPlan {
+  version: number;
+  phase: 'antes' | 'durante' | 'despues' | 'diario';
+  reference: 'session_start' | 'session_end' | 'daily';
+  session_minutes: number | null;
+  format: 'discrete' | 'progressive_drink';
+  optional: boolean;
+  mode: 'single' | 'distributed' | 'progressive' | 'window' | 'max_only' | 'before' | 'after' | 'daily' | 'undetermined';
+  servings: number | null;
+  servings_max?: number | null;
+  first_intake_minute: number | null;
+  last_intake_minute: number | null;
+  interval_minutes: number | null;
+  interval_approx_minutes?: number | null;
+  intakes: TimingIntake[];
+  window: TimingWindow | null;
+  operational_intake?: { minute: number | null; window: TimingWindow; basis: TimingBasis } | null;
+  /** Minuto del opcional en cada estrategia del combustible que lo incluye (si difieren, no hay minuto universal). */
+  operational_intakes_by_strategy?: { strategy_id: string; minute: number | null; window: TimingWindow }[] | null;
+  basis: TimingBasis;
+  policies: string[];
+  basis_note?: string | null;
+  /** Instrucción de momento de la ficha oficial revisada (antes/después), si existe. */
+  official_instruction?: { text: string; claim_key: string | null; basis: 'manufacturer' } | null;
+  strategies: TimingStrategy[];
+  default_strategy: string | null;
+  discarded_strategies?: { id: string; reason: string }[];
+  reminders: TimingReminder[];
+  reminder_note?: string | null;
+}
+
 export interface RecommendationUsagePlan {
+  /** Plan temporal estructurado del servidor (recomendaciones nuevas). Ausente en recomendaciones históricas. */
+  timing_plan?: TimingPlan | null;
   type: 'rate' | 'servings';
   servings_per_hour_min?: number | null;
   servings_per_hour_max?: number;

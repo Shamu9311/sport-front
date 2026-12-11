@@ -2,23 +2,92 @@ import Constants, { ExecutionEnvironment } from 'expo-constants';
 import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+import type { SavedRecommendation, TimingPlan } from '../types/UserTypes';
+
 type NotificationsModule = typeof import('expo-notifications');
 
-const TRAINING_ALERT_ID_KEY = 'training_alert_notification_id';
+/** Aviso de consumo ya resuelto a una fecha concreta (o diario). */
+export interface PlannedReminder {
+  fireAt: Date | null;
+  daily?: { hour: number; minute: number };
+  title: string;
+  body: string;
+}
 
-function scheduleTrigger(Notifications: NotificationsModule, when: Date, now: Date, fallbackSeconds: number) {
-  if (when > now) {
-    return {
-      type: Notifications.SchedulableTriggerInputTypes.DATE,
-      date: when,
-    };
+const MIN = 60 * 1000;
+
+/** Valores por defecto del sistema para recomendaciones HISTÓRICAS sin timing_plan (política operativa P7). */
+const LEGACY_PRE_MINUTES = 30;
+const LEGACY_POST_MINUTES = 30;
+
+/**
+ * Avisos de una recomendación. Para recomendaciones nuevas usa EXCLUSIVAMENTE timing_plan.reminders (estrategia por
+ * defecto validada por el servidor): no recalcula porciones ni intervalos. Nunca programa alternativas, productos
+ * opcionales, máximos orientativos ni estrategias con opcional/cafeína. Omite los avisos vencidos y, si la sesión ya
+ * terminó, cualquier aviso "durante"; un aviso de recuperación futuro (fin + X) sí se mantiene.
+ */
+export function buildConsumptionReminders(
+  rec: Pick<SavedRecommendation, 'product_name' | 'consumption_timing' | 'usage_plan' | 'timing_minutes'>,
+  sessionStart: Date,
+  durationMin: number | null | undefined,
+  now: Date = new Date(),
+  preferredDailyTime = '09:00'
+): PlannedReminder[] {
+  const name = rec.product_name || 'tu producto';
+  const timing = (rec.consumption_timing || '').toLowerCase();
+  const duration = Number(durationMin) > 0 ? Number(durationMin) : null;
+  const sessionEnd = duration != null ? new Date(sessionStart.getTime() + duration * MIN) : null;
+  const sessionOver = sessionEnd != null && sessionEnd.getTime() <= now.getTime();
+  const future = (d: Date) => d.getTime() > now.getTime();
+  const tp: TimingPlan | null | undefined = rec.usage_plan?.timing_plan;
+  const out: PlannedReminder[] = [];
+
+  const daily = () => {
+    const [h, m] = preferredDailyTime.split(':').map((x) => parseInt(x, 10));
+    out.push({ fireAt: null, daily: { hour: Number.isFinite(h) ? h : 9, minute: Number.isFinite(m) ? m : 0 },
+      title: '🏋️ Recordatorio de consumo', body: `Recuerda tu dosis diaria de ${name}` });
+  };
+
+  if (tp) {
+    for (const r of tp.reminders || []) {
+      if (r.reference === 'daily') { daily(); continue; }
+      if (r.minute == null) continue;
+      if (r.reference === 'session_end' && !sessionEnd) continue;
+      const ref = r.reference === 'session_end' ? (sessionEnd as Date) : sessionStart;
+      const fireAt = new Date(ref.getTime() + r.minute * MIN);
+      if (!future(fireAt)) continue; // vencido: no se convierte en un aviso inmediato
+      if (tp.phase === 'durante') {
+        if (sessionOver || (sessionEnd && fireAt.getTime() >= sessionEnd.getTime())) continue;
+      }
+      out.push(reminderText(tp, r.kind, r.label, name, fireAt));
+    }
+    return out;
   }
 
-  return {
-    type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
-    seconds: fallbackSeconds,
-  };
+  // Recomendación histórica (sin timing_plan): sin inventar minutos de toma "durante"
+  if (rec.usage_plan?.optional) return out;
+  if (timing === 'antes') {
+    const fireAt = new Date(sessionStart.getTime() - (rec.timing_minutes || LEGACY_PRE_MINUTES) * MIN);
+    if (future(fireAt)) out.push({ fireAt, title: '🏋️ Recordatorio de consumo', body: `Antes de entrenar: ${name}` });
+  } else if (timing === 'despues' && sessionEnd) {
+    const fireAt = new Date(sessionEnd.getTime() + (rec.timing_minutes || LEGACY_POST_MINUTES) * MIN);
+    if (future(fireAt)) out.push({ fireAt, title: '🏋️ Recordatorio de consumo', body: `Después de entrenar: ${name} para tu recuperación` });
+  } else if (timing === 'diario') {
+    daily();
+  }
+  return out;
 }
+
+function reminderText(tp: TimingPlan, kind: string, label: string, name: string, fireAt: Date): PlannedReminder {
+  if (kind === 'before') return { fireAt, title: '🏋️ Recordatorio de consumo', body: `Antes de entrenar: ${name} (momento orientativo)` };
+  if (kind === 'after') return { fireAt, title: '🏋️ Recordatorio de consumo', body: `Ya terminaste: ${name} para tu recuperación (momento orientativo)` };
+  if (kind === 'progressive_start') {
+    return { fireAt, title: '🏃 Consumo durante el entrenamiento', body: `${label}: empieza a beber ${name} a sorbos` };
+  }
+  return { fireAt, title: '🏃 Consumo durante el entrenamiento', body: `${label}: ${name} (momento orientativo)` };
+}
+
+const TRAINING_ALERT_ID_KEY = 'training_alert_notification_id';
 
 let notificationsImport: Promise<NotificationsModule> | null = null;
 let handlerRegistered = false;
@@ -111,124 +180,41 @@ class NotificationService {
   }
 
   /**
-   * Programar recordatorio(s) de consumo según timing del producto.
-   * Para timing "durante" puede programar múltiples notificaciones según duración e intervalo.
+   * Programa los avisos de una recomendación a partir de su plan (ver buildConsumptionReminders).
+   * Nunca programa avisos vencidos como notificaciones inmediatas.
    */
-  static async scheduleConsumptionReminder(
-    productName: string,
-    timing: string,
-    minutes?: number,
-    trainingDate?: Date,
-    sessionDurationMin?: number,
-    intervalMin?: number,
+  static async scheduleRecommendationReminders(
+    rec: Pick<SavedRecommendation, 'product_name' | 'consumption_timing' | 'usage_plan' | 'timing_minutes'>,
+    sessionStart: Date,
+    sessionDurationMin?: number | null,
     preferredDailyTime?: string
   ): Promise<string[]> {
     const scheduledIds: string[] = [];
-
     try {
+      const planned = buildConsumptionReminders(rec, sessionStart, sessionDurationMin, new Date(), preferredDailyTime);
+      if (!planned.length) return scheduledIds;
       const hasPermission = await this.requestPermissions();
       if (!hasPermission) return scheduledIds;
       const Notifications = await getNotifications();
       if (!Notifications) return scheduledIds;
-
-      const now = new Date();
-      const trainingTime = trainingDate || now;
-
-      switch (timing) {
-        case 'antes': {
-          const beforeTime = new Date(trainingTime.getTime() - (minutes || 30) * 60 * 1000);
-          const trigger = scheduleTrigger(Notifications, beforeTime, now, 5);
-          const body =
-            beforeTime > now
-              ? `Consume ${productName} ahora, ${minutes || 30} minutos antes de tu entrenamiento`
-              : `Recuerda consumir ${productName} antes de entrenar`;
-
-          const id = await Notifications.scheduleNotificationAsync({
-            content: {
-              title: '🏋️ Recordatorio de Consumo',
-              body,
-              sound: true,
-            },
-            trigger,
-          });
-          scheduledIds.push(id);
-          break;
-        }
-
-        case 'durante': {
-          if (intervalMin && intervalMin > 0) {
-            const duration = sessionDurationMin && sessionDurationMin > 0 ? sessionDurationMin : 60;
-            const count = Math.max(1, Math.floor(duration / intervalMin));
-
-            for (let i = 0; i < count; i++) {
-              const fireAt = new Date(trainingTime.getTime() + i * intervalMin * 60 * 1000);
-              const trigger = scheduleTrigger(Notifications, fireAt, now, 5 + i * 2);
-              const id = await Notifications.scheduleNotificationAsync({
-                content: {
-                  title: '🏃 Consumo durante entrenamiento',
-                  body: `Consume ${productName} ahora (vez ${i + 1}/${count})`,
-                  sound: true,
-                },
-                trigger,
-              });
-              scheduledIds.push(id);
-            }
-          } else {
-            const trigger = scheduleTrigger(Notifications, trainingTime, now, 5);
-            const id = await Notifications.scheduleNotificationAsync({
-              content: {
-                title: '🏃 Consumo durante entrenamiento',
-                body: `Durante el entrenamiento, consume ${productName} para mantener tu energía`,
-                sound: true,
+      for (const p of planned) {
+        const content = { title: p.title, body: p.body, sound: true };
+        const id = p.daily
+          ? await Notifications.scheduleNotificationAsync({
+              content,
+              trigger: {
+                type: Notifications.SchedulableTriggerInputTypes.CALENDAR,
+                hour: p.daily.hour,
+                minute: p.daily.minute,
+                repeats: true,
               },
-              trigger,
+            })
+          : await Notifications.scheduleNotificationAsync({
+              content,
+              trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: p.fireAt as Date },
             });
-            scheduledIds.push(id);
-          }
-          break;
-        }
-
-        case 'despues': {
-          const afterTime = new Date(trainingTime.getTime() + (minutes || 30) * 60 * 1000);
-          const trigger = scheduleTrigger(Notifications, afterTime, now, 5);
-          const id = await Notifications.scheduleNotificationAsync({
-            content: {
-              title: '🏋️ Recordatorio de Consumo',
-              body: `Es momento de consumir ${productName} para recuperarte`,
-              sound: true,
-            },
-            trigger,
-          });
-          scheduledIds.push(id);
-          break;
-        }
-
-        case 'diario': {
-          const timeParts = (preferredDailyTime || '09:00').split(':');
-          const hour = parseInt(timeParts[0], 10) || 9;
-          const minute = parseInt(timeParts[1], 10) || 0;
-
-          const id = await Notifications.scheduleNotificationAsync({
-            content: {
-              title: '🏋️ Recordatorio de Consumo',
-              body: `Recuerda tomar tu dosis diaria de ${productName}`,
-              sound: true,
-            },
-            trigger: {
-              type: Notifications.SchedulableTriggerInputTypes.CALENDAR,
-              hour,
-              minute,
-              repeats: true,
-            },
-          });
-          scheduledIds.push(id);
-          break;
-        }
-
-        default:
-          break;
+        scheduledIds.push(id);
       }
-
       return scheduledIds;
     } catch (error) {
       console.error('Error programando notificación:', error);

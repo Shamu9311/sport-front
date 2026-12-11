@@ -23,14 +23,13 @@ import {
   getTrainingSession,
   getNotificationPreferences,
   waitForTrainingRecommendations,
+  getTrainingSessionRecommendationsBySession,
   RecommendationWaitStatus,
 } from '../../src/services/api';
 import TrainingSessionItem from '../../src/components/TrainingSessionItem';
 import AddTrainingModal from '../../src/components/AddTrainingModal';
 import TrainingDetailModal from '../../src/components/TrainingDetailModal';
-import NotificationService, {
-  parseIntervalMinutesFromInstructions,
-} from '../../src/services/notificationService';
+import NotificationService from '../../src/services/notificationService';
 import { colors, fontFamily, radius, shadows, spacing } from '../../src/theme';
 import SkeletonLoader from '../../src/components/SkeletonLoader';
 import EmptyState from '../../src/components/ui/EmptyState';
@@ -241,11 +240,14 @@ export default function TrainingScreen() {
       const fullSession = (await getTrainingSession(savedSessionId)) as TrainingSession;
       setSelectedSession(fullSession);
       if (regenerating) {
+        // Las recomendaciones anteriores se borran en el servidor: sus avisos se cancelan ya (no quedan obsoletos)
+        await NotificationService.cancelSessionNotifications(savedSessionId);
         setShowDetailModal(true);
         void waitRecommendationsFor(fullSession);
       } else {
         setUsePrefetchedRecs(false);
         setShowDetailModal(true);
+        if (isEdit) void rescheduleSavedRecommendations(fullSession);
       }
     } catch (error) {
       console.error('Entrenamiento guardado, pero no se pudo abrir el detalle:', error);
@@ -255,6 +257,11 @@ export default function TrainingScreen() {
     }
   };
 
+  /**
+   * (Re)programa los avisos de consumo de una sesión a partir del plan del servidor. Cancela SIEMPRE los avisos
+   * anteriores de la sesión antes de programar (sin duplicados al editar o regenerar). Solo recomendaciones
+   * principales: las alternativas nunca generan avisos.
+   */
   const scheduleConsumptionNotifications = async (
     session: TrainingSession,
     recommendations: SavedRecommendation[]
@@ -262,6 +269,7 @@ export default function TrainingScreen() {
     if (!user?.id) return;
 
     try {
+      await NotificationService.cancelSessionNotifications(session.session_id);
       const prefs = await getNotificationPreferences(user.id);
       const consumptionEnabled =
         prefs?.data?.consumption_reminders === true ||
@@ -274,30 +282,21 @@ export default function TrainingScreen() {
       const timeStr = session.start_time || '18:00:00';
       const [year, month, day] = dateStr.split('-').map(Number);
       const [hours, minutes] = timeStr.split(':').map(Number);
-      const sessionDate = new Date(year, month - 1, day, hours, minutes, 0);
+      const sessionStart = new Date(year, month - 1, day, hours, minutes, 0);
       const preferredTime = prefs?.data?.preferred_time?.substring(0, 5) ?? '09:00';
 
       let programadas = 0;
       for (const rec of recommendations) {
-        if (rec.consumption_timing && rec.product_name) {
-          const intervalMin = parseIntervalMinutesFromInstructions(rec.consumption_instructions);
-
-          const notifIds = await NotificationService.scheduleConsumptionReminder(
-            rec.product_name,
-            rec.consumption_timing,
-            rec.timing_minutes ?? undefined,
-            sessionDate,
-            session.duration_min,
-            intervalMin,
-            preferredTime
-          );
-          programadas += notifIds.length;
-          if (notifIds.length) {
-            await NotificationService.registerSessionNotificationIds(
-              session.session_id,
-              notifIds
-            );
-          }
+        if (!rec.consumption_timing || !rec.product_name) continue;
+        const notifIds = await NotificationService.scheduleRecommendationReminders(
+          rec,
+          sessionStart,
+          session.duration_min,
+          preferredTime
+        );
+        programadas += notifIds.length;
+        if (notifIds.length) {
+          await NotificationService.registerSessionNotificationIds(session.session_id, notifIds);
         }
       }
 
@@ -308,6 +307,16 @@ export default function TrainingScreen() {
       }
     } catch (error) {
       console.error('Error verificando preferencias:', error);
+    }
+  };
+
+  /** Edición sin regenerar (cambio de fecha u hora): mismas recomendaciones, avisos movidos al nuevo horario. */
+  const rescheduleSavedRecommendations = async (session: TrainingSession) => {
+    try {
+      const recs = (await getTrainingSessionRecommendationsBySession(session.session_id)) as SavedRecommendation[];
+      await scheduleConsumptionNotifications(session, recs);
+    } catch (error) {
+      console.error('No se pudieron reprogramar los avisos de la sesión:', error);
     }
   };
 

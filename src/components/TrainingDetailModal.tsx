@@ -40,6 +40,7 @@ import { hapticSuccess } from '../utils/haptics';
 import {
   displayLabel,
   formatConsumptionWhen,
+  timingBasisText,
   formatStartTimeDisplay,
   hasSessionEnded,
   weatherLabel,
@@ -576,13 +577,28 @@ const TrainingDetailModal: React.FC<TrainingDetailModalProps> = ({
                       />
                       <View style={styles.consumptionTextContainer}>
                         <Text style={styles.consumptionLabel}>Cuándo</Text>
-                        <Text style={styles.consumptionValue}>
+                        <Text style={styles.consumptionValue} testID="recommendation-when">
                           {formatConsumptionWhen(
                             rec.consumption_timing,
                             rec.timing_minutes,
-                            parseIntervalMinutesFromInstructions(rec.consumption_instructions)
+                            parseIntervalMinutesFromInstructions(rec.consumption_instructions),
+                            rec.usage_plan?.timing_plan,
+                            {
+                              singleServing:
+                                rec.usage_plan?.discrete?.servings_max === 1 || rec.usage_plan?.servings === 1,
+                            }
                           )}
                         </Text>
+                        {timingBasisText(rec.usage_plan?.timing_plan) ? (
+                          <Text style={styles.policyNote} testID="recommendation-when-basis">
+                            {timingBasisText(rec.usage_plan?.timing_plan)}
+                          </Text>
+                        ) : null}
+                        {rec.usage_plan?.timing_plan?.reminder_note ? (
+                          <Text style={styles.policyNote} testID="recommendation-when-reminders">
+                            {rec.usage_plan.timing_plan.reminder_note}
+                          </Text>
+                        ) : null}
                       </View>
                     </View>
                   )}
