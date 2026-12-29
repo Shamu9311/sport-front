@@ -49,6 +49,7 @@ import { notify } from '../services/feedback';
 import {
   applicabilityText,
   coverageLossText,
+  quantityText,
   roleLabel,
   sessionCaffeineText,
   slotLabel,
@@ -295,7 +296,7 @@ const TrainingDetailModal: React.FC<TrainingDetailModalProps> = ({
       setStatusNote(
         result.status === 'none' || result.status === 'failed'
           ? result.note || STATUS_MESSAGES[result.status]
-          : null
+          : result.status === 'ready' ? result.note : null // p. ej. por qué no se recomienda un gel (P6)
       );
     } catch (error) {
       if (signal.cancelled || !isMountedRef.current) return;
@@ -352,6 +353,7 @@ const TrainingDetailModal: React.FC<TrainingDetailModalProps> = ({
     setStatusNote(
       prefetchedRecommendationsStatus === 'none' || prefetchedRecommendationsStatus === 'failed'
         ? prefetchedRecommendationsNote || STATUS_MESSAGES[prefetchedRecommendationsStatus]
+        : prefetchedRecommendationsStatus === 'ready' ? prefetchedRecommendationsNote
         : null
     );
   }, [
@@ -467,6 +469,11 @@ const TrainingDetailModal: React.FC<TrainingDetailModalProps> = ({
         {sessionCaffeineText(recommendations) ? (
           <Text style={styles.caffeineTotal} testID="session-caffeine-total">
             {sessionCaffeineText(recommendations)}
+          </Text>
+        ) : null}
+        {statusNote ? (
+          <Text style={styles.policyNote} testID="session-recommendation-note">
+            {statusNote}
           </Text>
         ) : null}
         {recommendations.map((rec, recIndex) => {
@@ -604,12 +611,17 @@ const TrainingDetailModal: React.FC<TrainingDetailModalProps> = ({
                   )}
 
                   {/* Cantidad */}
-                  {!!rec.recommended_quantity && (
+                  {!!quantityText(rec) && (
                     <View style={styles.consumptionItem}>
                       <Ionicons name='flask' size={18} color={colors.primary} />
                       <View style={styles.consumptionTextContainer}>
                         <Text style={styles.consumptionLabel}>Cantidad</Text>
-                        <Text style={styles.consumptionValue}>{rec.recommended_quantity}</Text>
+                        <Text style={styles.consumptionValue} testID="recommendation-quantity">{quantityText(rec)}</Text>
+                        {rec.usage_plan?.preparation ? (
+                          <Text style={styles.policyNote} testID="recommendation-preparation-note">
+                            {`${rec.usage_plan.preparation.note} ${rec.usage_plan.preparation.needs_note}`}
+                          </Text>
+                        ) : null}
                       </View>
                     </View>
                   )}
@@ -742,6 +754,11 @@ const TrainingDetailModal: React.FC<TrainingDetailModalProps> = ({
                         <View key={'alt-' + alt.product_id} style={styles.alternativeItem}>
                           <Text style={styles.alternativeName}>{alt.product_name}</Text>
                           {alt.usage_plan?.text ? <Text style={styles.alternativeText}>{alt.usage_plan.text}</Text> : null}
+                          {(alt.usage_plan?.timing_plan?.strategies.length ?? 0) > 1
+                            ? usagePlanLines(alt.usage_plan).map((line, i) => (
+                                <Text key={i} style={styles.alternativeText}>{line}</Text>
+                              ))
+                            : null}
                           <Text style={styles.alternativeReason}>{'No es la principal: ' + alt.reason}</Text>
                           {coverageLossText(alt.coverage_loss, rec.consumption_timing) ? (
                             <Text style={styles.alternativeReason}>{coverageLossText(alt.coverage_loss, rec.consumption_timing)}</Text>

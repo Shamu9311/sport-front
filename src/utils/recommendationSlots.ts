@@ -170,14 +170,61 @@ export function coverageLossText(lost?: FunctionalRole[] | null, timing?: string
   return `No cubre: ${lost.map((r) => roleLabel(r, timing)).join(', ')}`;
 }
 
-/** Cafeína total de la sesión: suma de todas las porciones de todas las recomendaciones principales. */
+/**
+ * Cantidad de la tarjeta. Las recomendaciones nuevas guardan el texto completo en usage_plan.text; en las históricas de
+ * combustible ese texto podía incluir el producto opcional, así que se conserva la cantidad guardada.
+ */
+export function quantityText(rec: Pick<SavedRecommendation, 'recommended_quantity' | 'usage_plan'>): string | null {
+  const saved = rec.recommended_quantity || null;
+  const full = rec.usage_plan?.text || null;
+  if (!full) return saved;
+  if (!saved || rec.usage_plan?.policy_version) return full;
+  return full.startsWith(saved) ? full : saved; // histórica recortada: se completa solo si es el mismo texto
+}
+
+type Range = { min: number; max: number };
+const strategiesOf = (r: SavedRecommendation, withOptional: boolean) =>
+  (r.usage_plan?.timing_plan?.strategies || []).filter((s) => !!s.includes_optional === withOptional);
+const ownCaffeine = (r: SavedRecommendation): Range => ({
+  min: r.usage_plan?.caffeine?.mg_min || 0,
+  max: r.usage_plan?.caffeine?.mg_max || 0,
+});
+const addRanges = (xs: Range[]) => xs.reduce((t, x) => ({ min: t.min + x.min, max: t.max + x.max }), { min: 0, max: 0 });
+
+/**
+ * Cafeína de la sesión. El plan principal y el plan con productos opcionales son excluyentes: se muestran por separado y
+ * la estrategia con opcional del combustible ya incluye la cafeína del producto opcional (no se suma dos veces).
+ */
 export function sessionCaffeineText(recs: SavedRecommendation[] = []): string | null {
-  const parts = recs.map((r) => r.usage_plan?.caffeine).filter(Boolean) as NonNullable<RecommendationUsagePlan['caffeine']>[];
-  if (!parts.length) return null;
-  const sum = (k: keyof (typeof parts)[number]) => Math.round(parts.reduce((t, p) => t + (Number(p[k]) || 0), 0) * 100) / 100;
-  const mg = sum('mg_min') === sum('mg_max') ? `${sum('mg_max')} mg` : `${sum('mg_min')}–${sum('mg_max')} mg`;
-  const kgMin = sum('mg_per_kg_min');
-  const kgMax = sum('mg_per_kg_max');
-  const perKg = kgMax ? (kgMin === kgMax ? ` (≈${fmt(kgMax)} mg/kg)` : ` (≈${fmt(kgMin)}–${fmt(kgMax)} mg/kg)`) : '';
-  return `Cafeína total de la sesión: ${mg}${perKg}`;
+  const optional = recs.filter((r) => r.usage_plan?.optional && (r.usage_plan.caffeine?.mg_max || 0) > 0);
+  const main = recs.filter((r) => r.usage_plan && !r.usage_plan.optional);
+  const optionalMin = optional.reduce((t, r) => t + ownCaffeine(r).min, 0);
+  const rangeOf = (r: SavedRecommendation, withOptional: boolean): Range | null => {
+    const list = strategiesOf(r, withOptional);
+    if (!list.length) return null;
+    return {
+      min: Math.min(...list.map((s) => s.caffeine_mg ?? (withOptional ? optionalMin : 0))),
+      max: Math.max(...list.map((s) => s.caffeine_mg ?? s.caffeine_mg_max ?? 0)),
+    };
+  };
+  const base = addRanges(main.map((r) => rangeOf(r, false) || ownCaffeine(r)));
+  if (!optional.length && !base.max) return null;
+
+  // mg/kg con el peso usado al calcular el plan (no el peso actual del perfil)
+  const ref = recs.map((r) => r.usage_plan?.caffeine).find((c) => c?.mg_max && c.mg_per_kg_max);
+  const kg = (mg: number) => (ref ? Math.round(((mg * (ref.mg_per_kg_max as number)) / ref.mg_max) * 100) / 100 : null);
+  const show = ({ min, max }: Range) => {
+    if (!max) return '0 mg';
+    const mg = min === max ? `${max} mg` : `${min}–${max} mg`;
+    if (kg(max) == null) return mg;
+    return `${mg} (≈${min === max ? fmt(kg(max)) : `${fmt(kg(min))}–${fmt(kg(max))}`} mg/kg)`;
+  };
+  if (!optional.length) return `Cafeína total de la sesión: ${show(base)}`;
+  const joint = main.find((r) => rangeOf(r, true));
+  const withOptional = addRanges([
+    ...main.map((r) => (r === joint ? rangeOf(r, true) : rangeOf(r, false)) || ownCaffeine(r)),
+    ...(joint ? [] : optional.map(ownCaffeine)),
+  ]);
+  const names = optional.map((r) => r.product_name).filter(Boolean).join(' y ') || 'el producto opcional';
+  return `Cafeína del plan principal: ${show(base)} · Si eliges ${names} (opcional): ${show(withOptional)}`;
 }

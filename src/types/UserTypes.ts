@@ -231,7 +231,8 @@ export interface TimingPlan {
   session_minutes: number | null;
   format: 'discrete' | 'progressive_drink';
   optional: boolean;
-  mode: 'single' | 'distributed' | 'progressive' | 'window' | 'max_only' | 'before' | 'after' | 'daily' | 'undetermined';
+  /** flexible: hidratación contextual opcional (P8), sin horario ni plazo. */
+  mode: 'single' | 'distributed' | 'progressive' | 'window' | 'max_only' | 'flexible' | 'before' | 'after' | 'daily' | 'undetermined';
   servings: number | null;
   servings_max?: number | null;
   first_intake_minute: number | null;
@@ -285,6 +286,11 @@ export interface RecommendationUsagePlan {
   policy_notes?: string[];
   optional?: boolean;
   applicability?: { level: 'direct' | 'partial' | 'extrapolated'; notes: string[] } | null;
+  /** Hidratación: volumen de preparación de la porción, que no es la necesidad total de líquidos */
+  preparation?: { volume_ml: number; note: string; needs_note: string; basis?: string } | null;
+  /** Versión de las políticas del servidor. Ausente en recomendaciones anteriores a p-2026-12-29 */
+  policy_version?: string;
+  /** Cantidad completa (recommended_quantity puede venir recortada a 100 caracteres) */
   text?: string;
 }
 

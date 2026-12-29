@@ -114,6 +114,8 @@ export function formatTimingPlanWhen(tp: TimingPlan): string {
       return 'Uso diario';
     case 'max_only':
       return 'Durante el entrenamiento · sin pauta fija: según tu tolerancia (máximo orientativo)';
+    case 'flexible':
+      return 'Durante el entrenamiento · de forma flexible, según tu tolerancia (sin horario ni plazo para terminarla)';
     case 'window': {
       const w = tp.window;
       const at = tp.operational_intake?.minute;
@@ -162,6 +164,7 @@ export function timingBasisText(tp?: TimingPlan | null): string | null {
       ? `Ficha oficial del producto: ${tp.official_instruction.text}`
       : `Ficha oficial del producto: ${tp.official_instruction.text} La ventana y el aviso por defecto son un criterio del sistema.`;
   }
+  if (tp.mode === 'flexible') return 'Sin pauta fija: ni la evidencia ni la ficha oficial revisadas marcan un ritmo de consumo.';
   if (tp.basis === 'operational_policy') return 'Momento orientativo: criterio práctico del sistema, no un minuto fijado por la evidencia.';
   if (tp.basis === 'manufacturer') return 'Ventana indicada por la ficha oficial; el minuto orientativo dentro de ella es un criterio del sistema.';
   if (tp.basis === 'scientific_evidence') return 'Momento respaldado por la evidencia revisada.';
