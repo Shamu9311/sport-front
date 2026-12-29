@@ -140,6 +140,8 @@ const AddTrainingModal: React.FC<AddTrainingModalProps> = ({
     }
     setDurationError('');
     setSaving(false);
+    setShowDatePicker(false);
+    setShowTimePicker(false);
   }, [visible, isEdit, initialSession?.session_id]);
 
   const datePreset = useMemo(() => {
@@ -223,6 +225,46 @@ const AddTrainingModal: React.FC<AddTrainingModalProps> = ({
     </View>
   );
 
+  // iOS dibuja la rueda dentro del formulario: va junto a su campo y con su propio "Listo",
+  // para que no parezca que "Guardar" (que envía todo el entrenamiento) confirma la hora.
+  // Android abre su diálogo nativo, que ya trae sus botones.
+  const renderPicker = (
+    pickerMode: 'date' | 'time',
+    value: Date,
+    onSelect: (d: Date) => void,
+    close: () => void
+  ) => {
+    const isIOS = Platform.OS === 'ios';
+    const picker = (
+      <DateTimePicker
+        value={value}
+        mode={pickerMode}
+        is24Hour
+        locale="es-ES"
+        themeVariant="dark"
+        display={isIOS ? 'spinner' : 'default'}
+        onChange={(_, selected) => {
+          if (!isIOS) close();
+          if (selected) onSelect(selected);
+        }}
+      />
+    );
+    if (!isIOS) return picker;
+    return (
+      <View style={styles.inlinePicker}>
+        {picker}
+        <TouchableOpacity
+          style={styles.pickerDoneBtn}
+          onPress={close}
+          accessibilityRole="button"
+          accessibilityLabel={pickerMode === 'time' ? 'Listo, usar esta hora' : 'Listo, usar esta fecha'}
+        >
+          <Text style={styles.pickerDoneText}>Listo</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  };
+
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.overlay}>
@@ -279,6 +321,8 @@ const AddTrainingModal: React.FC<AddTrainingModalProps> = ({
                       datePreset === p.id && styles.presetChipActive,
                     ]}
                     onPress={() => {
+                      setShowTimePicker(false);
+                      setShowDatePicker(p.id === 'custom');
                       if (p.id === 'today') setDate(new Date());
                       else if (p.id === 'tomorrow') {
                         const d = new Date();
@@ -288,7 +332,7 @@ const AddTrainingModal: React.FC<AddTrainingModalProps> = ({
                         const d = new Date();
                         d.setDate(d.getDate() - 1);
                         setDate(d);
-                      } else setShowDatePicker(true);
+                      }
                     }}
                   >
                     <Text
@@ -303,16 +347,26 @@ const AddTrainingModal: React.FC<AddTrainingModalProps> = ({
                 ))}
               </View>
 
+              {showDatePicker &&
+                renderPicker('date', date, setDate, () => setShowDatePicker(false))}
+
               <Text style={styles.label}>Hora de inicio</Text>
               <TouchableOpacity
                 style={styles.pickerBtn}
-                onPress={() => setShowTimePicker(true)}
+                onPress={() => {
+                  setShowDatePicker(false);
+                  setShowTimePicker((open) => !open);
+                }}
                 accessibilityRole="button"
+                accessibilityState={{ expanded: showTimePicker }}
                 accessibilityLabel={`Hora de inicio: ${formatTimeHHMM(startTime)}. Cambiar`}
               >
                 <MaterialCommunityIcons name="clock-outline" size={20} color={colors.primary} />
                 <Text style={styles.pickerBtnText}>{formatTimeHHMM(startTime)}</Text>
               </TouchableOpacity>
+
+              {showTimePicker &&
+                renderPicker('time', startTime, setStartTime, () => setShowTimePicker(false))}
 
               <Text style={styles.label}>Duración</Text>
               <View style={styles.rowChips}>
@@ -469,30 +523,6 @@ const AddTrainingModal: React.FC<AddTrainingModalProps> = ({
                 )}
               </TouchableOpacity>
             </View>
-
-            {showDatePicker && (
-              <DateTimePicker
-                value={date}
-                mode="date"
-                display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                onChange={(_, selected) => {
-                  setShowDatePicker(Platform.OS === 'ios');
-                  if (selected) setDate(selected);
-                }}
-              />
-            )}
-            {showTimePicker && (
-              <DateTimePicker
-                value={startTime}
-                mode="time"
-                is24Hour
-                display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                onChange={(_, selected) => {
-                  setShowTimePicker(Platform.OS === 'ios');
-                  if (selected) setStartTime(selected);
-                }}
-              />
-            )}
           </View>
         </KeyboardAvoidingView>
       </View>
@@ -578,6 +608,22 @@ const styles = StyleSheet.create({
     marginBottom: spacing.md,
   },
   pickerBtnText: { fontSize: 18, fontFamily: fontFamily.bold, color: colors.textPrimary },
+  inlinePicker: {
+    backgroundColor: colors.surfaceMuted,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    marginBottom: spacing.md,
+    overflow: 'hidden',
+  },
+  pickerDoneBtn: {
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+  pickerDoneText: { color: colors.primaryText, fontFamily: fontFamily.bold, fontSize: 16 },
   durationCustomRow: { flexDirection: 'row', gap: spacing.lg, marginBottom: spacing.md },
   stepper: { flex: 1 },
   stepperLabel: { color: colors.textMuted, fontSize: 12, marginBottom: 6 },

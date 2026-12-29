@@ -84,6 +84,27 @@ describe('AddTrainingModal', () => {
     expect(onSave).toHaveBeenCalledWith({ duration_min: 60 });
   });
 
+  it('en iOS la hora se confirma con "Listo" sin guardar el entrenamiento', async () => {
+    const onSave = jest.fn().mockResolvedValue(undefined);
+    await render(<AddTrainingModal visible onClose={jest.fn()} onSave={onSave} />);
+    expect(screen.queryByText('Listo')).toBeNull();
+
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText(/^Hora de inicio/));
+    });
+
+    // La rueda aparece entre su campo y "Duración", no debajo de "Guardar"
+    const tree = JSON.stringify(screen.toJSON());
+    expect(tree.indexOf('"Listo"')).toBeGreaterThan(tree.indexOf('"Hora de inicio"'));
+    expect(tree.indexOf('"Listo"')).toBeLessThan(tree.indexOf('"Duración"'));
+
+    await act(async () => {
+      fireEvent.press(screen.getByText('Listo'));
+    });
+    expect(screen.queryByText('Listo')).toBeNull();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
   it('traduce el clima guardado en BD al chip del formulario', () => {
     expect(buildInitialTrainingData(existingSession).weather).toBe('soleado');
     expect(diffTrainingData({ a: 1, b: 'x' }, { a: 1, b: 'y' })).toEqual({ b: 'y' });
