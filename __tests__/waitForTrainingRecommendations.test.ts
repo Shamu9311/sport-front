@@ -37,6 +37,19 @@ describe('waitForTrainingRecommendations', () => {
     expect(mockGet).toHaveBeenCalledTimes(2);
   });
 
+  it('con pending no acepta la lista anterior: espera a la nueva', async () => {
+    mockGet
+      .mockResolvedValueOnce(response([{ product_id: 1 }], 'pending'))
+      .mockResolvedValueOnce(response([{ product_id: 2 }], 'ready', 'nota'));
+    const result = await waitForTrainingRecommendations(7, fast);
+    expect(result).toEqual({ recommendations: [{ product_id: 2 }], status: 'ready', note: 'nota' });
+  });
+
+  it('sesiones históricas sin estado: acepta la lista guardada', async () => {
+    mockGet.mockResolvedValueOnce(response([{ product_id: 1 }], null));
+    expect((await waitForTrainingRecommendations(7, fast)).status).toBe('ready');
+  });
+
   it('se detiene sin esperar más cuando el backend informa none, con su nota', async () => {
     mockGet.mockResolvedValueOnce(response([], 'none', 'Sin evidencia suficiente'));
     const result = await waitForTrainingRecommendations(7, fast);

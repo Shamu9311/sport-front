@@ -90,6 +90,7 @@ export function usagePlanLines(plan?: RecommendationUsagePlan | null): string[] 
     if (plan.orientative?.note) lines.push(plan.orientative.note);
     if (plan.contextual_target?.note) lines.push(plan.contextual_target.note);
   }
+  if (plan.not_combinable_with) lines.push(plan.not_combinable_with.note);
   for (const inc of plan.includes || []) {
     lines.push(
       `${inc.product_name} aporta ${inc.carbohydrate_g} g que cuentan en este objetivo: sustituye ${fmt(inc.replaces_servings)} porción(es) (en lugar de, no además).`

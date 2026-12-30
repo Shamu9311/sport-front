@@ -504,7 +504,8 @@ export const waitForTrainingRecommendations = async (
     try {
       const res = await getTrainingSessionRecommendationsWithStatus(sessionId);
       note = res.note;
-      if (res.recommendations.length > 0) {
+      // Con 'pending' la lista que hubiera es la anterior: se espera a que el servidor cierre la generación
+      if (res.recommendations.length > 0 && res.status !== 'pending') {
         return { recommendations: res.recommendations, status: 'ready', note };
       }
       if (res.status === 'none' || res.status === 'failed') {

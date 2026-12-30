@@ -251,7 +251,8 @@ export interface TimingPlan {
   official_instruction?: { text: string; claim_key: string | null; basis: 'manufacturer' } | null;
   strategies: TimingStrategy[];
   default_strategy: string | null;
-  discarded_strategies?: { id: string; reason: string }[];
+  /** Solo traza técnica: estrategias NO disponibles. Nunca se muestran como opción. */
+  discarded_strategies?: { id: string; reason: string; available?: false; discarded_plan?: object }[];
   reminders: TimingReminder[];
   reminder_note?: string | null;
 }
@@ -277,6 +278,8 @@ export interface RecommendationUsagePlan {
   discrete?: RecommendationDiscretePlan | null;
   /** Plan equivalente si el usuario no toma el producto opcional (no se suma al anterior) */
   discrete_without_optional?: (RecommendationDiscretePlan & { without: string[] }) | null;
+  /** Productos con los que no hay un plan combinado viable en esta sesión */
+  not_combinable_with?: { product_names: string[]; note: string } | null;
   /** Ventana orientativa al final de la sesión declarada por la ficha oficial */
   window?: { from_minute: number; to_minute: number; minutes: number; basis?: string } | null;
   orientative?: { max_g_per_hour: number; servings_per_hour_max: number; note: string } | null;

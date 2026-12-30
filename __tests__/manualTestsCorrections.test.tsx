@@ -1,6 +1,6 @@
 // Correcciones de las pruebas manuales en la tarjeta: cantidad completa, hidratación flexible, cafeína y nota de sesión.
 import React from 'react';
-import { render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen } from '@testing-library/react-native';
 import TrainingDetailModal from '../src/components/TrainingDetailModal';
 import { formatTimingPlanWhen, timingBasisText } from '../src/utils/format';
 import { quantityText, sessionCaffeineText } from '../src/utils/recommendationSlots';
@@ -70,4 +70,28 @@ it('la tarjeta muestra la nota de preparación, el carácter opcional y el motiv
   expect(screen.getByTestId('recommendation-preparation-note').props.children).toContain(NOTE);
   expect(screen.getByText('Apoyo opcional')).toBeTruthy();
   expect(screen.getByTestId('session-recommendation-note')).toBeTruthy();
+});
+
+it('alternativa con combinación descartada: avisa de que no se combina y no muestra la estrategia ni el motivo técnico', async () => {
+  const alt = { product_id: 17, product_name: 'BETA Fuel 80', reason: 'menor puntuación', usage_plan: { type: 'rate', text: '2 porción(es) en la sesión',
+    not_combinable_with: { product_names: ['Nootropics'], note: 'En esta sesión no se ofrece un plan que combine este producto con Nootropics.' },
+    timing_plan: { ...flexible, mode: 'progressive', strategies: [{ id: 'minimum', label: 'Plan mínimo', servings: 2, intakes: [] }],
+      discarded_strategies: [{ id: 'with_optional_minimum', available: false, reason: 'MOTIVO TÉCNICO' }] } } };
+  await render(
+    <TrainingDetailModal
+      visible
+      onClose={jest.fn()}
+      session={{ session_id: 1, user_id: 1, session_date: '2027-01-10', start_time: '08:00:00', duration_min: 185, intensity: 'alto', type: 'cardio', weather: 'calido' } as any}
+      userId={1}
+      usePrefetchedRecommendations
+      prefetchedRecommendations={[{ ...hydro, alternatives: [alt] }]}
+      prefetchedRecommendationsLoading={false}
+      prefetchedRecommendationsStatus="ready"
+      prefetchedRecommendationsNote={null}
+    />
+  );
+  await fireEvent.press(screen.getByText(/Alternativas \(1\)/));
+  expect(screen.getByTestId('alternative-not-combinable')).toBeTruthy();
+  expect(screen.queryByText(/MOTIVO TÉCNICO/)).toBeNull();
+  expect(screen.queryByText(/Si eliges/)).toBeNull();
 });

@@ -759,6 +759,11 @@ const TrainingDetailModal: React.FC<TrainingDetailModalProps> = ({
                                 <Text key={i} style={styles.alternativeText}>{line}</Text>
                               ))
                             : null}
+                          {alt.usage_plan?.not_combinable_with && (alt.usage_plan.timing_plan?.strategies.length ?? 0) <= 1 ? (
+                            <Text style={styles.alternativeText} testID="alternative-not-combinable">
+                              {alt.usage_plan.not_combinable_with.note}
+                            </Text>
+                          ) : null}
                           <Text style={styles.alternativeReason}>{'No es la principal: ' + alt.reason}</Text>
                           {coverageLossText(alt.coverage_loss, rec.consumption_timing) ? (
                             <Text style={styles.alternativeReason}>{coverageLossText(alt.coverage_loss, rec.consumption_timing)}</Text>

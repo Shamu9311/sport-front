@@ -314,6 +314,33 @@ class NotificationService {
     await AsyncStorage.setItem(this.sessionNotifKey(sessionId), JSON.stringify(merged));
   }
 
+  /**
+   * Reemplaza los avisos de consumo de una sesión: cancela los anteriores y programa los del plan actual. Si `signal` se
+   * cancela a mitad (la sesión se volvió a editar), retira lo que acaba de programar y no registra nada obsoleto.
+   */
+  static async replaceSessionReminders(
+    session: { session_id: number; duration_min: number },
+    sessionStart: Date,
+    recommendations: SavedRecommendation[],
+    preferredTime: string,
+    signal?: { cancelled: boolean }
+  ): Promise<number> {
+    if (signal?.cancelled) return 0;
+    await this.cancelSessionNotifications(session.session_id);
+    const ids: string[] = [];
+    for (const rec of recommendations) {
+      if (signal?.cancelled) break;
+      if (!rec.consumption_timing || !rec.product_name) continue;
+      ids.push(...(await this.scheduleRecommendationReminders(rec, sessionStart, session.duration_min, preferredTime)));
+    }
+    if (signal?.cancelled) {
+      for (const id of ids) await this.cancelNotification(id);
+      return 0;
+    }
+    await this.registerSessionNotificationIds(session.session_id, ids);
+    return ids.length;
+  }
+
   static async cancelSessionNotifications(sessionId: number): Promise<void> {
     const ids = await this.getSessionNotificationIds(sessionId);
     for (const id of ids) {

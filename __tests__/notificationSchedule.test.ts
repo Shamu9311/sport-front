@@ -106,6 +106,24 @@ describe('Reprogramación sin duplicados', () => {
     expect(buildConsumptionReminders(rec('durante', tp({})), moved, 90, BEFORE).map((x) => x.fireAt))
       .toEqual([new Date(moved.getTime() + 25 * 60000), new Date(moved.getTime() + 70 * 60000)]);
   });
+  it('si la sesión se vuelve a editar mientras se programan, retira los avisos obsoletos y no registra ninguno', async () => {
+    const signal = { cancelled: false };
+    const schedule = jest.spyOn(NotificationService, 'scheduleRecommendationReminders')
+      .mockResolvedValueOnce(['viejo-1'])
+      .mockImplementationOnce(async () => { signal.cancelled = true; return ['viejo-2']; });
+    const cancel = jest.spyOn(NotificationService, 'cancelNotification').mockResolvedValue(undefined);
+    const session = { session_id: 7, duration_min: 90 };
+    const recs = [rec('durante', tp({})), rec('despues', tp({})), rec('antes', tp({}))];
+    expect(await NotificationService.replaceSessionReminders(session, START, recs, '09:00', signal)).toBe(0);
+    expect(schedule).toHaveBeenCalledTimes(2);
+    expect(cancel.mock.calls.map((c) => c[0])).toEqual(['viejo-1', 'viejo-2']);
+    expect(await NotificationService.getSessionNotificationIds(7)).toEqual([]);
+    // Ya cancelada antes de empezar: no toca los avisos vigentes
+    await NotificationService.registerSessionNotificationIds(7, ['nuevo']);
+    await NotificationService.replaceSessionReminders(session, START, recs, '09:00', signal);
+    expect(await NotificationService.getSessionNotificationIds(7)).toEqual(['nuevo']);
+    schedule.mockRestore(); cancel.mockRestore();
+  });
   it('sin avisos que programar no pide permisos ni programa nada', async () => {
     const ids = await NotificationService.scheduleRecommendationReminders(rec('durante', tp({ reminders: [] })), new Date(Date.now() + 3600000), 90);
     expect(ids).toEqual([]);

@@ -23,7 +23,6 @@ import {
   getTrainingSession,
   getNotificationPreferences,
   waitForTrainingRecommendations,
-  getTrainingSessionRecommendationsBySession,
   RecommendationWaitStatus,
 } from '../../src/services/api';
 import TrainingSessionItem from '../../src/components/TrainingSessionItem';
@@ -189,7 +188,7 @@ export default function TrainingScreen() {
       setPrefetchedRecsStatus(result.status);
       setPrefetchedRecsNote(result.note);
       if (result.recommendations.length > 0) {
-        await scheduleConsumptionNotifications(session, result.recommendations as SavedRecommendation[]);
+        await scheduleConsumptionNotifications(session, result.recommendations as SavedRecommendation[], signal);
       }
     } catch (error) {
       if (signal.cancelled) return;
@@ -207,11 +206,16 @@ export default function TrainingScreen() {
     const isEdit = formMode === 'edit' && !!editingSession;
     let savedSessionId: number | null = null;
     let regenerating = false;
+    // Lo que se estuviera esperando o programando para esta sesión queda obsoleto en cuanto se guarda la edición
+    const discardPreviousWait = () => {
+      if (isEdit && recsWaitRef.current) recsWaitRef.current.cancelled = true;
+    };
 
     // 1) Guardar. Solo un fallo aquí es "no se pudo guardar" (el formulario sigue abierto para reintentar).
     try {
       if (isEdit && editingSession) {
         const response = await updateTrainingSession(editingSession.session_id, trainingData);
+        discardPreviousWait();
         savedEditRef.current = true;
         savedSessionId = editingSession.session_id;
         regenerating = !!response?.recommendationsRegenerating;
@@ -264,7 +268,8 @@ export default function TrainingScreen() {
    */
   const scheduleConsumptionNotifications = async (
     session: TrainingSession,
-    recommendations: SavedRecommendation[]
+    recommendations: SavedRecommendation[],
+    signal: { cancelled: boolean }
   ) => {
     if (!user?.id) return;
 
@@ -285,20 +290,8 @@ export default function TrainingScreen() {
       const sessionStart = new Date(year, month - 1, day, hours, minutes, 0);
       const preferredTime = prefs?.data?.preferred_time?.substring(0, 5) ?? '09:00';
 
-      let programadas = 0;
-      for (const rec of recommendations) {
-        if (!rec.consumption_timing || !rec.product_name) continue;
-        const notifIds = await NotificationService.scheduleRecommendationReminders(
-          rec,
-          sessionStart,
-          session.duration_min,
-          preferredTime
-        );
-        programadas += notifIds.length;
-        if (notifIds.length) {
-          await NotificationService.registerSessionNotificationIds(session.session_id, notifIds);
-        }
-      }
+      const programadas = await NotificationService.replaceSessionReminders(
+        session, sessionStart, recommendations, preferredTime, signal);
 
       if (programadas > 0) {
         notify.info('Recordatorios programados', {
@@ -310,11 +303,17 @@ export default function TrainingScreen() {
     }
   };
 
-  /** Edición sin regenerar (cambio de fecha u hora): mismas recomendaciones, avisos movidos al nuevo horario. */
+  /**
+   * Edición sin regenerar (cambio de fecha u hora): mismas recomendaciones, avisos movidos al nuevo horario. Si una
+   * generación anterior sigue en curso, espera a que termine en lugar de leer una lista vacía.
+   */
   const rescheduleSavedRecommendations = async (session: TrainingSession) => {
+    const signal = { cancelled: false };
+    recsWaitRef.current = signal;
     try {
-      const recs = (await getTrainingSessionRecommendationsBySession(session.session_id)) as SavedRecommendation[];
-      await scheduleConsumptionNotifications(session, recs);
+      const result = await waitForTrainingRecommendations(session.session_id, { signal });
+      if (signal.cancelled) return;
+      await scheduleConsumptionNotifications(session, result.recommendations as SavedRecommendation[], signal);
     } catch (error) {
       console.error('No se pudieron reprogramar los avisos de la sesión:', error);
     }
